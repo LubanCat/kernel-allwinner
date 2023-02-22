@@ -30,6 +30,9 @@ obj-$(CONFIG_PCIE_MEDIATEK) += pcie-mediatek.o
 obj-$(CONFIG_PCIE_MOBIVEIL) += pcie-mobiveil.o
 obj-$(CONFIG_PCIE_TANGO_SMP8759) += pcie-tango.o
 obj-$(CONFIG_VMD) += vmd.o
+obj-$(CONFIG_SUNXI_PCIE) += pcie-sunxi.o
+obj-$(CONFIG_SUNXI_PCIE_DMA)  += pcie-sunxi-dma.o
+obj-$(CONFIG_SUNXI_PCIE_PLAT) += pcie-sunxi-plat.o
 # pcie-hisi.o quirks are needed even without CONFIG_PCIE_DW
 obj-y				+= dwc/
 

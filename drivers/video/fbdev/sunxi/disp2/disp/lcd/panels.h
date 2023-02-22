@@ -170,6 +170,9 @@ extern struct __lcd_panel K080_IM2HYL802R_800X1280_mipi_panel;
 #ifdef CONFIG_LCD_SUPPORT_NT35510_MIPI
 extern struct __lcd_panel nt35510_panel;
 #endif
+#ifdef CONFIG_LCD_SUPPORT_B080UAN01_MIPI1200X1920
+extern struct __lcd_panel b080uan01_panel;
+#endif
 
 extern struct __lcd_panel super_lcd_panel;
 

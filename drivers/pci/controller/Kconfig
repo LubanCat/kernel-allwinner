@@ -22,6 +22,29 @@ config PCI_AARDVARK
 	 controller is part of the South Bridge of the Marvel Armada
 	 3700 SoC.
 
+config SUNXI_PCIE_PLAT
+	tristate "Platform bus based Allwiner PCIe Controller"
+	select SUNXI_PCIE
+	select PCIE_USB_PHY74
+	select PCIE_USB_PHY75
+	help
+	 This selects the Allwiner PCIe controller support. Select this if
+	 you have a PCIe controller on Platform bus.
+	 If you have a controller with this interface, say Y or M here.
+	 If unsure, say N.
+
+config SUNXI_PCIE
+	tristate "Allwinner PCIe controller"
+	depends on SUNXI_PCIE_PLAT
+	help
+	  Enables support for the PCIe controller in the Allwinner SoC.
+
+config SUNXI_PCIE_DMA
+	tristate "Allwinner PCIe DMA"
+	depends on SUNXI_PCIE
+	help
+	  Enables support for the PCIe embedded DMA in the Allwinner SoC.
+
 menu "Cadence PCIe controllers support"
 
 config PCIE_CADENCE

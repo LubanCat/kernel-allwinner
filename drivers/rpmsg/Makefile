@@ -10,3 +10,7 @@ obj-$(CONFIG_RPMSG_SUNXI_AMP)   += sunxi_amp.o
 obj-$(CONFIG_RPMSG_DSP_STANDBY) += rpmsg_client_dsp_standby.o
 obj-$(CONFIG_RPMSG_SUNXI_CLIENT_SAMPLE) += sunxi_rpmsg_client_sample.o
 obj-$(CONFIG_RPMSG_SUNXI_TTY) += sunxi_rpmsg_tty.o
+obj-$(CONFIG_RPMSG_HEARTBEAT) += rpmsg_heartbeat.o
+obj-$(CONFIG_RPMSG_CTRL)	+= sunxi_rpmsg_ctrl.o
+sunxi_rpmsg_ctrl-y		+= rpmsg_client.o
+sunxi_rpmsg_ctrl-y		+= rpmsg_master.o

@@ -48,6 +48,12 @@ void aicbsp_device_exit(void)
 	aicbsp_platform_power_off();
 }
 
+static struct device_match_entry aicdev_match_table[] = {
+	{0xa69c, 0x8800, PRODUCT_ID_AIC8800D,   "aic8800d",   0, 0}, // 8800d in bootloader mode
+};
+
+static struct device_match_entry *aic_matched_ic;
+
 int aicbsp_set_subsys(int subsys, int state)
 {
 	bsp_dbg("%s, subsys: %d, state to: %d\n", __func__, subsys, state);
@@ -848,6 +854,7 @@ static int aicwf_usb_probe(struct usb_interface *intf, const struct usb_device_i
 	struct device *dev = NULL;
 	struct aicwf_rx_priv *rx_priv = NULL;
 	struct priv_dev *aicdev = NULL;
+	int i = 0;
 
 	bsp_dbg("%s vid:0x%X pid:0x%X icl:0x%X isc:0x%X ipr:0x%X\n", __func__,
 		id->idVendor,
@@ -856,7 +863,16 @@ static int aicwf_usb_probe(struct usb_interface *intf, const struct usb_device_i
 		id->bInterfaceSubClass,
 		id->bInterfaceProtocol);
 
-	if (id->idProduct == USB_DEVICE_ID_AIC_8801) {
+	aic_matched_ic = NULL;
+	for (i = 0; i < sizeof(aicdev_match_table) / sizeof(aicdev_match_table[0]); i++) {
+		if (id->idVendor == aicdev_match_table[i].vid && id->idProduct == aicdev_match_table[i].pid) {
+			aic_matched_ic = &aicdev_match_table[i];
+			break;
+		}
+	}
+
+	bsp_dbg("%s, matched chip: %s\n", __func__, aic_matched_ic ? aic_matched_ic->name : "none");
+	if (aic_matched_ic == NULL) {
 		bsp_dbg("%s device not in bootloader mode, exit...\n", __func__);
 		return -1;
 	}
@@ -866,6 +882,7 @@ static int aicwf_usb_probe(struct usb_interface *intf, const struct usb_device_i
 		return -ENOMEM;
 	}
 
+	aicbsp_info.chipinfo = aic_matched_ic;
 	aicdev->udev = usb;
 	aicdev->dev = &usb->dev;
 	usb_set_intfdata(intf, aicdev);

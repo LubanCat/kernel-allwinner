@@ -35,7 +35,7 @@
 #include "remoteproc_internal.h"
 #include "sunxi_rproc_boot.h"
 
-#define SUNXI_RPROC_VERSION "2.1.0"
+#define SUNXI_RPROC_VERSION "2.1.2"
 
 #define MBOX_NB_VQ		2
 
@@ -373,43 +373,33 @@ static void sunxi_rproc_kick(struct rproc *rproc, int vqid)
 	return;
 }
 
-static int sunxi_rproc_elf_find_segments(struct rproc *rproc,
+static int sunxi_rproc_elf_find_section(struct rproc *rproc,
 					 const struct firmware *fw,
-					 const char *find_name,
-					 struct elf32_shdr **find_shdr,
-					 struct elf32_phdr **find_phdr)
+					 const char *section_name,
+					 struct elf32_shdr **find_shdr)
 {
 	struct device *dev = &rproc->dev;
 	struct elf32_hdr *ehdr;
 	struct elf32_shdr *shdr;
-	struct elf32_phdr *phdr;
 	const char *name_table;
 	const u8 *elf_data = fw->data;
-	u32 i, j, size;
+	u32 i, size;
 
 	ehdr = (struct elf32_hdr *)elf_data;
 	shdr = (struct elf32_shdr *)(elf_data + ehdr->e_shoff);
-	phdr = (struct elf32_phdr *)(elf_data + ehdr->e_phoff);
 
 	name_table = elf_data + shdr[ehdr->e_shstrndx].sh_offset;
 	for (i = 0; i < ehdr->e_shnum; i++, shdr++) {
 		size = shdr->sh_size;
 
-		if (strcmp(name_table + shdr->sh_name, find_name))
+		if (strcmp(name_table + shdr->sh_name, section_name))
 			continue;
 
 		*find_shdr = shdr;
 		dev_dbg(dev, "%s,%d %s addr 0x%x, size 0x%x\n",
-			__func__, __LINE__, find_name, shdr->sh_addr, size);
+			__func__, __LINE__, section_name, shdr->sh_addr, size);
 
-		for (j = 0; j < ehdr->e_phnum; j++, phdr++) {
-			if (shdr->sh_addr == phdr->p_paddr) {
-				*find_phdr = phdr;
-				dev_dbg(dev, "%s,%d find %s phdr\n",
-					__func__, __LINE__, find_name);
-				return 0;
-			}
-		}
+		return 0;
 	}
 
 	return -EINVAL;
@@ -429,13 +419,13 @@ static int sunxi_rproc_elf_load_segments(struct rproc *rproc, const struct firmw
 	void *ptr;
 
 	/* get version from elf  */
-	ret = sunxi_rproc_elf_find_segments(rproc, fw, ".version_table", &shdr, &phdr);
+	ret = sunxi_rproc_elf_find_section(rproc, fw, ".version_table", &shdr);
 	if (ret) {
 		dev_warn(dev, "%s,%d find segments err\n", __func__, __LINE__);
 		/* Lack of ".version_table" should not be assumed as an error */
 		ret = 0;
 	} else {
-		dev_info(dev, "dsp elf version: %s\n", elf_data + phdr->p_offset);
+		dev_info(dev, "dsp elf version: %s\n", elf_data + shdr->sh_offset);
 	}
 
 	/* we must copy .resource_table, when use simulator to debug */
@@ -443,25 +433,20 @@ static int sunxi_rproc_elf_load_segments(struct rproc *rproc, const struct firmw
 		dev_dbg(dev, "%s,%d only load .resource_table data\n",
 				__func__, __LINE__);
 
-		ret = sunxi_rproc_elf_find_segments(rproc, fw, ".resource_table", &shdr, &phdr);
+		ret = sunxi_rproc_elf_find_section(rproc, fw, ".resource_table", &shdr);
 		if (ret) {
 			dev_err(dev, "%s,%d find segments err\n", __func__, __LINE__);
 			return ret;
 		}
 
-		da = phdr->p_paddr;
-		memsz = phdr->p_memsz;
-		filesz = phdr->p_filesz;
+		da = shdr->sh_addr;
+		memsz = shdr->sh_size;
 		ptr = rproc_da_to_va(rproc, da, memsz);
 		if (!ptr) {
 			dev_err(dev, "bad phdr da 0x%x mem 0x%x\n", da, memsz);
 			return -EINVAL;
 		}
-		if (phdr->p_filesz)
-			memcpy(ptr, elf_data + phdr->p_offset, filesz);
-
-		if (memsz > filesz)
-			memset(ptr + filesz, 0, memsz - filesz);
+		memcpy(ptr, elf_data + shdr->sh_offset, memsz);
 
 		return 0;
 	}
@@ -606,6 +591,7 @@ static int sunxi_rproc_probe(struct platform_device *pdev)
 	struct sunxi_rproc *chip;
 	struct device_node *np = dev->of_node;
 	struct rproc *rproc;
+	const char *fw_name = NULL;
 	int ret;
 
 	dev_info(dev, "sunxi rproc driver %s\n", SUNXI_RPROC_VERSION);
@@ -617,7 +603,14 @@ static int sunxi_rproc_probe(struct platform_device *pdev)
 		goto err_out;
 	}
 
-	rproc = rproc_alloc(dev, np->name, &sunxi_rproc_ops, NULL, sizeof(*chip));
+	/* we need to read firmware name at first. */
+	ret = of_property_read_string(np, "firmware-name", &fw_name);
+	if (ret < 0) {
+		dev_info(dev, "failed to get firmware-name\n");
+		fw_name = NULL;
+	}
+
+	rproc = rproc_alloc(dev, np->name, &sunxi_rproc_ops, fw_name, sizeof(*chip));
 	if (!rproc) {
 		ret = -ENOMEM;
 		goto err_out;

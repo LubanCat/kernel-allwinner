@@ -3918,7 +3918,6 @@ int vin_init_video(struct v4l2_device *v4l2_dev, struct vin_vid_cap *cap)
 {
 	int ret = 0;
 	struct vb2_queue *q;
-	static u64 vin_dma_mask = DMA_BIT_MASK(32);
 
 	snprintf(cap->vdev.name, sizeof(cap->vdev.name),
 		"vin_video%d", cap->vinc->id);
@@ -3942,8 +3941,16 @@ int vin_init_video(struct v4l2_device *v4l2_dev, struct vin_vid_cap *cap)
 		video_device_node_name(&cap->vdev));
 
 	/* Initialize videobuf2 queue as per the buffer type */
-	cap->vinc->pdev->dev.dma_mask = &vin_dma_mask;
-	cap->vinc->pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
+	ret = dma_set_mask(&cap->vinc->pdev->dev, DMA_BIT_MASK(32));
+	if (ret < 0) {
+		vin_err("Error dma_set_mask!!\n");
+		return -1;
+	}
+	ret = dma_set_coherent_mask(&cap->vinc->pdev->dev, DMA_BIT_MASK(32));
+	if (ret < 0) {
+		vin_err("Error dma_set_coherent_mask!!\n");
+		return -1;
+	}
 	cap->dev = &cap->vinc->pdev->dev;
 	if (!cap->dev->dma_parms) {
 		ret = vb2_dma_contig_set_max_seg_size(&cap->vinc->pdev->dev, DMA_BIT_MASK(32));

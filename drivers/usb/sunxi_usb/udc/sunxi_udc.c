@@ -156,20 +156,9 @@ static DEVICE_ATTR(otg_ed_test, 0644, show_ed_test, ed_test);
 static ssize_t show_phy_range(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
-#if defined(CONFIG_ARCH_SUN8IW20)
-	printk("addr:0x%x, len:0x%x, value:0x%x\n", 0x60, 0x1,
-			usbc_new_phyx_tp_read(g_sunxi_udc_io.usb_vbase, 0x60, 0x1));
-	printk("addr:0x%x, len:0x%x, value:0x%x\n", 0x30, 0x3,
-			usbc_new_phyx_tp_read(g_sunxi_udc_io.usb_vbase, 0x30, 0x3));
-	printk("addr:0x%x, len:0x%x, value:0x%x\n", 0x36, 0x3,
-			usbc_new_phyx_tp_read(g_sunxi_udc_io.usb_vbase, 0x36, 0x3));
-	printk("addr:0x%x, len:0x%x, value:0x%x\n", 0x61, 0x3,
-			usbc_new_phyx_tp_read(g_sunxi_udc_io.usb_vbase, 0x61, 0x3));
-	printk("addr:0x%x, len:0x%x, value:0x%x\n", 0x64, 0x2,
-			usbc_new_phyx_tp_read(g_sunxi_udc_io.usb_vbase, 0x64, 0x2));
-	printk("addr:0x%x, len:0x%x, value:0x%x\n", 0x44, 0x4,
-			usbc_new_phyx_tp_read(g_sunxi_udc_io.usb_vbase, 0x44, 0x4));
-
+#if defined(CONFIG_ARCH_SUN8IW20) || defined(CONFIG_ARCH_SUN20IW1)
+	return sprintf(buf, "rate:0x%x\n",
+			usbc_new_phyx_read(g_sunxi_udc_io.usb_vbase));
 	return 0;
 #else
 	return sprintf(buf, "rate:0x%x\n",
@@ -182,77 +171,22 @@ static ssize_t udc_phy_range(struct device *dev, struct device_attribute *attr,
 {
 	int err;
 
-#if defined(CONFIG_ARCH_SUN8IW20)
-	int mod_type, common_data, trancevie_data, preemphasis_data, resistance_data;
-	char data[20];
-	char *str = NULL;
-	char *token = NULL;
+#if defined(CONFIG_ARCH_SUN8IW20) || defined(CONFIG_ARCH_SUN20IW1)
+	int val = 0;
 
-	snprintf(data, sizeof(data), "%s", buf);
-	printk("data = %s\n", data);
-
-	str = data;
-	token = strsep(&str, " ");
-
-	err = kstrtoint(token, 10, &mod_type);
+	err = kstrtoint(buf, 16, &val);
 	if (err != 0)
 		return -EINVAL;
 
-	err = kstrtoint(strsep(&str, " "), 16, &common_data);
-	if (err != 0)
-		return -EINVAL;
-
-	err = kstrtoint(strsep(&str, " "), 16, &trancevie_data);
-	if (err != 0)
-		return -EINVAL;
-
-	err = kstrtoint(strsep(&str, " "), 16, &preemphasis_data);
-	if (err != 0)
-		return -EINVAL;
-
-	err = kstrtoint(strsep(&str, " "), 16, &resistance_data);
-	if (err != 0)
-		return -EINVAL;
-
-	if (mod_type == 1) {
-		printk("iref mod\n");
-		/* iref mod */
-		usbc_new_phyx_tp_write(g_sunxi_udc_io.usb_vbase, 0x60, 0x1, 0x1);
-
-		/* iref common data */
-		usbc_new_phyx_tp_write(g_sunxi_udc_io.usb_vbase, 0x30, common_data, 0x3);
-		printk("write to common data: 0x%x\n", common_data);
-
-		/* iref tranceive data */
-		usbc_new_phyx_tp_write(g_sunxi_udc_io.usb_vbase, 0x61, trancevie_data, 0x3);
-		printk("write to trancevie data: 0x%x\n", trancevie_data);
-
-	} else if (mod_type == 0) {
-		printk("verf mod\n");
-		/* verf mod */
-		usbc_new_phyx_tp_write(g_sunxi_udc_io.usb_vbase, 0x60, 0x0, 0x1);
-
-		/* verf common data */
-		usbc_new_phyx_tp_write(g_sunxi_udc_io.usb_vbase, 0x36, common_data, 0x3);
-		printk("write to common data: 0x%x\n", common_data);
-
-		printk("verf mod no need to control trancevie data!\n");
+	if ((val >= 0x0) && (val <= 0x1fff)) {
+		usbc_new_phyx_write(g_sunxi_udc_io.usb_vbase, val);
+	} else {
+		DMSG_PANIC("adjust PHY's paraments 0x%x is fail! value:0x0~0x1fff\n", val);
+		return count;
 	}
 
-	usbc_new_phyx_tp_write(g_sunxi_udc_io.usb_vbase, 0x64, preemphasis_data, 0x2);
-	printk("write to preemphasis data: 0x%x", preemphasis_data);
-
-	usbc_new_phyx_tp_write(g_sunxi_udc_io.usb_vbase, 0x43, 0x0, 0x1);
-
-	usbc_new_phyx_tp_write(g_sunxi_udc_io.usb_vbase, 0x41, 0x0, 0x1);
-
-	usbc_new_phyx_tp_write(g_sunxi_udc_io.usb_vbase, 0x40, 0x0, 0x1);
-
-	usbc_new_phyx_tp_write(g_sunxi_udc_io.usb_vbase, 0x44, resistance_data, 0x4);
-	printk("write to resistance data: 0x%x\n", resistance_data);
-
-	usbc_new_phyx_tp_write(g_sunxi_udc_io.usb_vbase, 0x43, 0x1, 0x1);
-
+	DMSG_INFO("adjust succeed, PHY's paraments:0x%x.\n",
+		usbc_new_phyx_read(g_sunxi_udc_io.usb_vbase));
 #else
 	int val = 0;
 
@@ -1081,6 +1015,9 @@ static int dma_got_short_pkt(struct sunxi_udc_ep *ep, struct sunxi_udc_request *
 	dma_bc = USBC_Readw(USBC_REG_DMA_BC(pchan->reg_base, pchan->channel_num));
 	dma_r_bc = USBC_Readw(USBC_REG_DMA_RESIDUAL_BC(pchan->reg_base, pchan->channel_num));
 	fifo_count = USBC_ReadLenFromFifo(g_sunxi_udc_io.usb_bsp_hdle, USBC_EP_TYPE_RX);
+
+	if (dma_r_bc == 0)
+		return 0;
 
 	if (g_dma_debug) {
 		DMSG_INFO("read_fifo: dma_working... rx_cnt = %d, dma_channel = %d, dma_bc = %d, dma_r_bc = %d\n",
@@ -2807,7 +2744,8 @@ static int sunxi_udc_dequeue(struct usb_ep *_ep, struct usb_request *_req)
 		 */
 #ifdef SW_UDC_DMA_INNER
 		if (is_sunxi_udc_dma_capable(req, ep)) {
-			sunxi_udc_dma_chan_disable((dm_hdl_t)ep->dma_hdle);
+			if (ep->dma_hdle != NULL)
+				sunxi_udc_dma_chan_disable((dm_hdl_t)ep->dma_hdle);
 			sunxi_udc_clean_dma_status(ep);
 		}
 #endif

@@ -14,7 +14,6 @@
 
 /* #define DEBUG */
 #include <linux/clk.h>
-#include <linux/clk/sunxi.h>
 #include <linux/clk-provider.h>
 #include <linux/dma-mapping.h>
 #include <linux/err.h>
@@ -76,6 +75,7 @@ static int sunxi_rproc_e906_deassert(struct sunxi_rproc_priv *rproc_priv);
 
 static int devm_sunxi_rproc_e906_resource_get(struct sunxi_rproc_priv *rproc_priv, struct platform_device *pdev)
 {
+	struct sunxi_rproc_e906_cfg *e906_cfg;
 	struct device *dev = &pdev->dev;
 	struct device_node *np = dev->of_node;
 	struct resource *res;
@@ -84,50 +84,50 @@ static int devm_sunxi_rproc_e906_resource_get(struct sunxi_rproc_priv *rproc_pri
 
 	rproc_priv->dev = dev;
 
-	rproc_priv->e906_cfg = devm_kzalloc(dev, sizeof(struct sunxi_rproc_e906_cfg), GFP_KERNEL);
-	if (!rproc_priv->e906_cfg) {
+	e906_cfg = devm_kzalloc(dev, sizeof(*e906_cfg), GFP_KERNEL);
+	if (!e906_cfg) {
 		dev_err(dev, "alloc e906 cfg error\n");
 		return -ENOMEM;
 	}
 
-	rproc_priv->e906_cfg->pubsram_clk = devm_clk_get(dev, "pubsram");
-	if (IS_ERR_OR_NULL(rproc_priv->e906_cfg->pubsram_clk)) {
+	e906_cfg->pubsram_clk = devm_clk_get(dev, "pubsram");
+	if (IS_ERR_OR_NULL(e906_cfg->pubsram_clk)) {
 		dev_err(dev, "no find pubsram in dts\n");
 		return -ENXIO;
 	}
 
-	rproc_priv->e906_cfg->mod_clk = devm_clk_get(dev, "mod");
-	if (IS_ERR_OR_NULL(rproc_priv->e906_cfg->mod_clk)) {
+	e906_cfg->mod_clk = devm_clk_get(dev, "mod");
+	if (IS_ERR_OR_NULL(e906_cfg->mod_clk)) {
 		dev_err(dev, "no find mod in dts\n");
 		return -ENXIO;
 	}
 
-	rproc_priv->e906_cfg->cfg_clk = devm_clk_get(dev, "cfg");
-	if (IS_ERR_OR_NULL(rproc_priv->e906_cfg->cfg_clk)) {
+	e906_cfg->cfg_clk = devm_clk_get(dev, "cfg");
+	if (IS_ERR_OR_NULL(e906_cfg->cfg_clk)) {
 		dev_err(dev, "no find cfg in dts\n");
 		return -ENXIO;
 	}
 
-	rproc_priv->e906_cfg->pubsram_rst = devm_reset_control_get(dev, "pubsram-rst");
-	if (IS_ERR_OR_NULL(rproc_priv->e906_cfg->pubsram_rst)) {
+	e906_cfg->pubsram_rst = devm_reset_control_get(dev, "pubsram-rst");
+	if (IS_ERR_OR_NULL(e906_cfg->pubsram_rst)) {
 		dev_err(dev, "no find pubsram-rst in dts\n");
 		return -ENXIO;
 	}
 
-	rproc_priv->e906_cfg->mod_rst = devm_reset_control_get(dev, "mod-rst");
-	if (IS_ERR_OR_NULL(rproc_priv->e906_cfg->mod_rst)) {
+	e906_cfg->mod_rst = devm_reset_control_get(dev, "mod-rst");
+	if (IS_ERR_OR_NULL(e906_cfg->mod_rst)) {
 		dev_err(dev, "no find mod-rst in dts\n");
 		return -ENXIO;
 	}
 
-	rproc_priv->e906_cfg->cfg_rst = devm_reset_control_get(dev, "cfg-rst");
-	if (IS_ERR_OR_NULL(rproc_priv->e906_cfg->cfg_rst)) {
+	e906_cfg->cfg_rst = devm_reset_control_get(dev, "cfg-rst");
+	if (IS_ERR_OR_NULL(e906_cfg->cfg_rst)) {
 		dev_err(dev, "no find cfg-rst in dts\n");
 		return -ENXIO;
 	}
 
-	rproc_priv->e906_cfg->dbg_rst = devm_reset_control_get(dev, "dbg-rst");
-	if (IS_ERR_OR_NULL(rproc_priv->e906_cfg->dbg_rst)) {
+	e906_cfg->dbg_rst = devm_reset_control_get(dev, "dbg-rst");
+	if (IS_ERR_OR_NULL(e906_cfg->dbg_rst)) {
 		dev_err(dev, "no find dbg-rst in dts\n");
 		return -ENXIO;
 	}
@@ -138,8 +138,8 @@ static int devm_sunxi_rproc_e906_resource_get(struct sunxi_rproc_priv *rproc_pri
 		return -ENXIO;
 	}
 
-	rproc_priv->e906_cfg->e906_cfg = devm_ioremap_resource(dev, res);
-	if (IS_ERR_OR_NULL(rproc_priv->e906_cfg->e906_cfg)) {
+	e906_cfg->e906_cfg = devm_ioremap_resource(dev, res);
+	if (IS_ERR_OR_NULL(e906_cfg->e906_cfg)) {
 		dev_err(dev, "fail to ioremap e906-cfg\n");
 		return -ENXIO;
 	}
@@ -177,11 +177,15 @@ static int devm_sunxi_rproc_e906_resource_get(struct sunxi_rproc_priv *rproc_pri
 	}
 
 	devm_kfree(dev, map_array);
+
+	rproc_priv->rproc_cfg = e906_cfg;
+
 	return 0;
 }
 
 static int sunxi_rproc_e906_start(struct sunxi_rproc_priv *rproc_priv)
 {
+	struct sunxi_rproc_e906_cfg *e906_cfg = rproc_priv->rproc_cfg;
 	struct device *dev = rproc_priv->dev;
 	int ret;
 
@@ -200,7 +204,7 @@ static int sunxi_rproc_e906_start(struct sunxi_rproc_priv *rproc_priv)
 	}
 
 	/* set vector */
-	writel(rproc_priv->pc_entry, (rproc_priv->e906_cfg->e906_cfg + E906_STA_ADD_REG));
+	writel(rproc_priv->pc_entry, (e906_cfg->e906_cfg + E906_STA_ADD_REG));
 
 	ret = sunxi_rproc_e906_deassert(rproc_priv);
 	if (ret) {
@@ -208,13 +212,13 @@ static int sunxi_rproc_e906_start(struct sunxi_rproc_priv *rproc_priv)
 		return ret;
 	}
 
-	ret = clk_prepare_enable(rproc_priv->e906_cfg->cfg_clk);
+	ret = clk_prepare_enable(e906_cfg->cfg_clk);
 	if (ret) {
 		dev_err(dev, "cfg clk enable err\n");
 		return ret;
 	}
 
-	ret = clk_prepare_enable(rproc_priv->e906_cfg->mod_clk);
+	ret = clk_prepare_enable(e906_cfg->mod_clk);
 	if (ret) {
 		dev_err(dev, "mod clk enable err\n");
 		return ret;
@@ -225,6 +229,7 @@ static int sunxi_rproc_e906_start(struct sunxi_rproc_priv *rproc_priv)
 
 static int sunxi_rproc_e906_stop(struct sunxi_rproc_priv *rproc_priv)
 {
+	struct sunxi_rproc_e906_cfg *e906_cfg = rproc_priv->rproc_cfg;
 	int ret;
 
 	dev_dbg(rproc_priv->dev, "%s,%d\n", __func__, __LINE__);
@@ -235,9 +240,9 @@ static int sunxi_rproc_e906_stop(struct sunxi_rproc_priv *rproc_priv)
 		return 0;
 	}
 
-	clk_disable(rproc_priv->e906_cfg->cfg_clk);
+	clk_disable(e906_cfg->cfg_clk);
 
-	clk_disable(rproc_priv->e906_cfg->mod_clk);
+	clk_disable(e906_cfg->mod_clk);
 
 	ret = sunxi_rproc_e906_assert(rproc_priv);
 	if (ret) {
@@ -250,21 +255,22 @@ static int sunxi_rproc_e906_stop(struct sunxi_rproc_priv *rproc_priv)
 
 static int sunxi_rproc_e906_assert(struct sunxi_rproc_priv *rproc_priv)
 {
+	struct sunxi_rproc_e906_cfg *e906_cfg = rproc_priv->rproc_cfg;
 	int ret;
 
-	ret = reset_control_assert(rproc_priv->e906_cfg->mod_rst);
+	ret = reset_control_assert(e906_cfg->mod_rst);
 	if (ret) {
 		dev_err(rproc_priv->dev, "mod rst assert err\n");
 		return -ENXIO;
 	}
 
-	ret = reset_control_assert(rproc_priv->e906_cfg->cfg_rst);
+	ret = reset_control_assert(e906_cfg->cfg_rst);
 	if (ret) {
 		dev_err(rproc_priv->dev, "cfg rst assert err\n");
 		return -ENXIO;
 	}
 
-	ret = reset_control_assert(rproc_priv->e906_cfg->dbg_rst);
+	ret = reset_control_assert(e906_cfg->dbg_rst);
 	if (ret) {
 		dev_err(rproc_priv->dev, "dbg rst assert err\n");
 		return -ENXIO;
@@ -275,21 +281,22 @@ static int sunxi_rproc_e906_assert(struct sunxi_rproc_priv *rproc_priv)
 
 static int sunxi_rproc_e906_deassert(struct sunxi_rproc_priv *rproc_priv)
 {
+	struct sunxi_rproc_e906_cfg *e906_cfg = rproc_priv->rproc_cfg;
 	int ret;
 
-	ret = reset_control_deassert(rproc_priv->e906_cfg->mod_rst);
+	ret = reset_control_deassert(e906_cfg->mod_rst);
 	if (ret) {
 		dev_err(rproc_priv->dev, "mod rst de-assert err\n");
 		return -ENXIO;
 	}
 
-	ret = reset_control_deassert(rproc_priv->e906_cfg->cfg_rst);
+	ret = reset_control_deassert(e906_cfg->cfg_rst);
 	if (ret) {
 		dev_err(rproc_priv->dev, "cfg rst de-assert err\n");
 		return -ENXIO;
 	}
 
-	ret = reset_control_deassert(rproc_priv->e906_cfg->dbg_rst);
+	ret = reset_control_deassert(e906_cfg->dbg_rst);
 	if (ret) {
 		dev_err(rproc_priv->dev, "dbg rst de-assert err\n");
 		return -ENXIO;
@@ -315,17 +322,18 @@ static int sunxi_rproc_e906_reset(struct sunxi_rproc_priv *rproc_priv)
 
 static int sunxi_rproc_e906_enable_sram(struct sunxi_rproc_priv *rproc_priv, u32 value)
 {
+	struct sunxi_rproc_e906_cfg *e906_cfg = rproc_priv->rproc_cfg;
 	int ret;
 
 	if (value) {
-		ret = reset_control_deassert(rproc_priv->e906_cfg->pubsram_rst);
+		ret = reset_control_deassert(e906_cfg->pubsram_rst);
 		if (ret) {
 			dev_err(rproc_priv->dev, "pubsram reset err\n");
 			return ret;
 		}
 
 		/* must enable sram clk, so that arm can memcpy elf to sram */
-		ret = clk_prepare_enable(rproc_priv->e906_cfg->pubsram_clk);
+		ret = clk_prepare_enable(e906_cfg->pubsram_clk);
 		if (ret) {
 			dev_err(rproc_priv->dev, "pubsram clk enable err\n");
 			return ret;
@@ -378,4 +386,4 @@ module_exit(sunxi_rproc_e906_boot_exit)
 MODULE_DESCRIPTION("Allwinner sunxi rproc e906 boot driver");
 MODULE_AUTHOR("xuminghui <xuminghui@allwinnertech.com>");
 MODULE_LICENSE("GPL v2");
-MODULE_VERSION("1.0.0");
+MODULE_VERSION("1.0.1");

@@ -26,7 +26,6 @@
 #include <linux/of_device.h>
 #include <linux/pm.h>
 #include <linux/regulator/consumer.h>
-#include <linux/pinctrl/pinctrl-sunxi.h>
 #include <linux/platform_device.h>
 #include <linux/dma-mapping.h>
 #include <linux/dmaengine.h>
@@ -40,10 +39,13 @@
 #include <sound/soc-dapm.h>
 #include <sound/initval.h>
 #include <sound/tlv.h>
-#include <linux/sunxi-gpio.h>
+#include <sound/jack.h>
 
-#include "sunxi_sound_log.h"
+#include "snd_sunxi_log.h"
+#include "snd_sunxi_jack.h"
 #include "sun50iw10-codec.h"
+
+#define HLOG		"CODEC"
 
 /* digital audio process function */
 enum sunxi_hw_dap {
@@ -109,88 +111,141 @@ static struct reg_label reg_labels[] = {
 #ifdef SUNXI_CODEC_DAP_ENABLE
 static void adcdrc_config(struct snd_soc_component *component)
 {
-	/* Enable DRC gain Min and Max limit, detect noise, Using Peak Filter */
-	snd_soc_component_update_bits(component, SUNXI_ADC_DRC_CTRL,
-		((0x1 << ADC_DRC_DELAY_BUF_EN) |
-		(0x1 << ADC_DRC_GAIN_MAX_EN) | (0x1 << ADC_DRC_GAIN_MIN_EN) |
-		(0x1 << ADC_DRC_NOISE_DET_EN) |
-		(0x1 << ADC_DRC_SIGNAL_SEL) |
-		(0x1 << ADC_DRC_LT_EN) | (0x1 << ADC_DRC_ET_EN)),
-		((0x1 << ADC_DRC_DELAY_BUF_EN) |
-		(0x1 << ADC_DRC_GAIN_MAX_EN) | (0x1 << ADC_DRC_GAIN_MIN_EN) |
-		(0x1 << ADC_DRC_NOISE_DET_EN) |
-		(0x1 << ADC_DRC_SIGNAL_SEL) |
-		(0x1 << ADC_DRC_LT_EN) | (0x1 << ADC_DRC_ET_EN)));
+	/* 0x0208: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_CTRL, 0x00BB);
 
-	/* Left peak filter attack time */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LPFHAT, (0x000B77F0 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LPFLAT, 0x000B77F0 & 0xFFFF);
-	/* Right peak filter attack time */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_RPFHAT, (0x000B77F0 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_RPFLAT, 0x000B77F0 & 0xFFFF);
+	/* left peak filter attack time */
+	/* 0x020C: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LPFHAT, 0x000B);
+	/* 0x0210: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LPFLAT, 0x77F0);
+
+	/* right peak filter attack time */
+	/* 0x0214: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_RPFHAT, 0x000B);
+	/* 0x0218: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_RPFLAT, 0x77F0);
+
 	/* Left peak filter release time */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LPFHRT, (0x00FFE1F8 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LPFLRT, 0x00FFE1F8 & 0xFFFF);
+	/* 0x021C: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LPFHRT, 0x00FF);
+	/* 0x0220: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LPFLRT, 0xE1F8);
+
 	/* Right peak filter release time */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_RPFHRT, (0x00FFE1F8 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_RPFLRT, 0x00FFE1F8 & 0xFFFF);
+	/* 0x0224: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_RPFHRT, 0x00FF);
+	/* 0x0228: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_RPFLRT, 0xE1F8);
 
 	/* Left RMS filter attack time */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LPFHAT, (0x00012BB0 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LPFLAT, 0x00012BB0 & 0xFFFF);
+	/* 0x022C: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LRMSHAT, 0x0001);
+	/* 0x0230: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LRMSLAT, 0x2BB0);
+
 	/* Right RMS filter attack time */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_RPFHAT, (0x00012BB0 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_RPFLAT, 0x00012BB0 & 0xFFFF);
+	/* 0x0234: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_RRMSHAT, 0x0001);
+	/* 0x0238: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_RRMSLAT, 0x2BB0);
+
+	/* CT */
+	/* 0x023C: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_HCT, 0x0B92);
+	/* 0x0240: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LCT, 0x461C);
+
+	/* Kc */
+	/* 0x0244: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_HKC, 0x0087);
+	/* 0x0248: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LKC, 0x3ECB);
+
+	/* OPC */
+	/* 0x024C: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_HOPC, 0xFBAE);
+	/* 0x0250: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LOPC, 0x765C);
+
+	/* LT */
+	/* 0x0254: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_HLT, 0x05B3);
+	/* 0x0258: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LLT, 0xE068);
+
+	/* Ki */
+	/* 0x025C: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_HKI, 0x0018);
+	/* 0x0260: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LKI, 0xDAB8);
 
 	/* OPL */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_HOPL, (0xFF641741 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LOPL, 0xFF641741 & 0xFFFF);
-	/* OPC */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_HOPC, (0xFC0380F3 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LOPC, 0xFC0380F3 & 0xFFFF);
-	/* OPE */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_HOPE, (0xF608C25F >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LOPE, 0xF608C25F & 0xFFFF);
-	/* LT */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_HLT, (0x035269E0 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LLT, 0x035269E0 & 0xFFFF);
-	/* CT */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_HCT, (0x06B3002C >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LCT, 0x06B3002C & 0xFFFF);
+	/* 0x0264: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_HOPL, 0xFEC8);
+	/* 0x0268: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LOPL, 0x2E83);
+
 	/* ET */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_HET, (0x0A139682 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LET, 0x0A139682 & 0xFFFF);
-	/* Ki */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_HKI, (0x00222222 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LKI, 0x00222222 & 0xFFFF);
-	/* Kc */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_HKC, (0x01000000 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LKC, 0x01000000 & 0xFFFF);
-	/* Kn */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_HKN, (0x01C53EF0 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LKN, 0x01C53EF0 & 0xFFFF);
+	/* 0x026C: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_HET, 0x0DF3);
+	/* 0x0270: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LET, 0xBCAE);
+
 	/* Ke */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_HKE, (0x04234F68 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_LKE, 0x04234F68 & 0xFFFF);
+	/* 0x0274: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_HKE, 0x0345);
+	/* 0x0278: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LKE, 0x5554);
+
+	/* OPE */
+	/* 0x027C: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_HOPE, 0xF815);
+	/* 0x0280: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LOPE, 0x2E50);
+
+	/* Kn */
+	/* 0x0284: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_HKN, 0x0182);
+	/* 0x0288: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_LKN, 0xFA08);
 
 	/* smooth filter attack time */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_SFHAT, (0x00017665 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_SFLAT, 0x00017665 & 0xFFFF);
+	/* 0x028C: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_SFHAT, 0x0001);
+	/* 0x0290: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_SFLAT, 0x7665);
+
 	/* gain smooth filter release time */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_SFHRT, (0x00000F04 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_SFLRT, 0x00000F04 & 0xFFFF);
+	/* 0x0294: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_SFHRT, 0x0000);
+	/* 0x0298: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_SFLRT, 0x0F04);
 
-	/* gain max setting */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_MXGHS, (0x69E0F95B >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_MXGLS, 0x69E0F95B & 0xFFFF);
+	/* MXG */
+	/* 0x029C: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_MXGHS, 0x0352);
+	/* 0x02A0: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_MXGLS, 0x69E0);
 
-	/* gain min setting */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_MNGHS, (0xF95B2C3F >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_MNGLS, 0xF95B2C3F & 0xFFFF);
+	/* MNG */
+	/* 0x02A4: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_MNGHS, 0xF95B);
+	/* 0x02A8: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_MNGLS, 0x2C3F);
 
-	/* smooth filter release and attack time */
-	snd_soc_component_write(component, SUNXI_ADC_DRC_EPSHC, (0x00025600 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_ADC_DRC_EPSHC, 0x00025600 & 0xFFFF);
+	/* EPS */
+	/* 0x02AC: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_EPSHC, 0x0002);
+	/* 0x02B0: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_EPSLC, 0x5600);
+
+	/* 0x02B4: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_OPT, 0x0000);
+	/* 0x02B8: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_HPFHGAIN, 0x0100);
+	/* 0x02BC: */
+	snd_soc_component_write(component, SUNXI_ADC_DRC_HPFLGAIN, 0x0000);
 }
 
 static void adcdrc_enable(struct snd_soc_component *component, bool on)
@@ -258,73 +313,141 @@ static void adchpf_enable(struct snd_soc_component *component, bool on)
 
 static void dacdrc_config(struct snd_soc_component *component)
 {
-	/* Left peak filter attack time */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LPFHAT, (0x000B77BF >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LPFLAT, 0x000B77BF & 0xFFFF);
-	/* Right peak filter attack time */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_RPFHAT, (0x000B77F0 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_RPFLAT, 0x000B77F0 & 0xFFFF);
+	/* 0x0108: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_CTRL, 0x00BB);
+
+	/* left peak filter attack time */
+	/* 0x010C: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LPFHAT, 0x000B);
+	/* 0x0110: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LPFLAT, 0x77F0);
+
+	/* right peak filter attack time */
+	/* 0x0114: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_RPFHAT, 0x000B);
+	/* 0x0118: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_RPFLAT, 0x77F0);
 
 	/* Left peak filter release time */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LPFHRT, (0x00FFE1F8 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LPFLRT, 0x00FFE1F8 & 0xFFFF);
+	/* 0x011C: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LPFHRT, 0x00FF);
+	/* 0x0120: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LPFLRT, 0xE1F8);
+
 	/* Right peak filter release time */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_RPFHRT, (0x00FFE1F8 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_RPFLRT, 0x00FFE1F8 & 0xFFFF);
+	/* 0x0124: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_RPFHRT, 0x00FF);
+	/* 0x0128: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_RPFLRT, 0xE1F8);
 
 	/* Left RMS filter attack time */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LRMSHAT, (0x00012BB0 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LRMSLAT, 0x00012BB0 & 0xFFFF);
-	/* Right RMS filter attack time */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_RRMSHAT, (0x00012BB0 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_RRMSLAT, 0x00012BB0 & 0xFFFF);
+	/* 0x012C: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LRMSHAT, 0x0001);
+	/* 0x0130: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LRMSLAT, 0x2BB0);
 
-	/* smooth filter attack time */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_SFHAT, (0x00017665 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_SFLAT, 0x00017665 & 0xFFFF);
-	/* gain smooth filter release time */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_SFHRT, (0x00000F04 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_SFLRT, 0x00000F04 & 0xFFFF);
+	/* Right RMS filter attack time */
+	/* 0x0134: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_RRMSHAT, 0x0001);
+	/* 0x0138: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_RRMSLAT, 0x2BB0);
+
+	/* CT */
+	/* 0x013C: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_HCT, 0x0B92);
+	/* 0x0140: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LCT, 0x461C);
+
+	/* Kc */
+	/* 0x0144: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_HKC, 0x0087);
+	/* 0x0148: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LKC, 0x3ECB);
+
+	/* OPC */
+	/* 0x014C: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_HOPC, 0xFBAE);
+	/* 0x0150: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LOPC, 0x765C);
+
+	/* LT */
+	/* 0x0154: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_HLT, 0x05B3);
+	/* 0x0158: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LLT, 0xE068);
+
+	/* Ki */
+	/* 0x015C: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_HKI, 0x0018);
+	/* 0x0160: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LKI, 0xDAB8);
 
 	/* OPL */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_HOPL, (0xFE56CB10 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LOPL, 0xFE56CB10 & 0xFFFF);
-	/* OPC */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_HOPC, (0xFB04612F >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LOPC, 0xFB04612F & 0xFFFF);
-	/* OPE */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_HOPE, (0xF608C25F >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LOPE, 0xF608C25F & 0xFFFF);
-	/* LT */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_HLT, (0x035269E0 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LLT, 0x035269E0 & 0xFFFF);
-	/* CT */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_HCT, (0x06B3002C >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LCT, 0x06B3002C & 0xFFFF);
+	/* 0x0164: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_HOPL, 0xFEC8);
+	/* 0x0168: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LOPL, 0x2E83);
+
 	/* ET */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_HET, (0x0A139682 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LET, 0x0A139682 & 0xFFFF);
-	/* Ki */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_HKI, (0x00400000 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LKI, 0x00400000 & 0xFFFF);
-	/* Kc */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_HKC, (0x00FBCDA5 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LKC, 0x00FBCDA5 & 0xFFFF);
-	/* Kn */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_HKN, (0x0179B472 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LKN, 0x0179B472 & 0xFFFF);
+	/* 0x016C: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_HET, 0x0DF3);
+	/* 0x0170: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LET, 0xBCAE);
+
 	/* Ke */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_HKE, (0x04234F68 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_LKE, 0x04234F68 & 0xFFFF);
+	/* 0x0174: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_HKE, 0x0345);
+	/* 0x0178: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LKE, 0x5554);
+
+	/* OPE */
+	/* 0x017C: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_HOPE, 0xF815);
+	/* 0x0180: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LOPE, 0x2E50);
+
+	/* Kn */
+	/* 0x0184: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_HKN, 0x0182);
+	/* 0x0188: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_LKN, 0xFA08);
+
+	/* smooth filter attack time */
+	/* 0x018C: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_SFHAT, 0x0001);
+	/* 0x0190: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_SFLAT, 0x7665);
+
+	/* gain smooth filter release time */
+	/* 0x0194: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_SFHRT, 0x0000);
+	/* 0x0198: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_SFLRT, 0x0F04);
+
 	/* MXG */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_MXGHS, (0x035269E0 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_MXGLS, 0x035269E0 & 0xFFFF);
+	/* 0x019C: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_MXGHS, 0x0352);
+	/* 0x01A0: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_MXGLS, 0x69E0);
+
 	/* MNG */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_MNGHS, (0xF95B2C3F >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_MNGLS, 0xF95B2C3F & 0xFFFF);
+	/* 0x01A4: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_MNGHS, 0xF95B);
+	/* 0x01A8: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_MNGLS, 0x2C3F);
+
 	/* EPS */
-	snd_soc_component_write(component, SUNXI_DAC_DRC_EPSHC, (0x00025600 >> 16) & 0xFFFF);
-	snd_soc_component_write(component, SUNXI_DAC_DRC_EPSLC, 0x00025600 & 0xFFFF);
+	/* 0x01AC: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_EPSHC, 0x0002);
+	/* 0x01B0: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_EPSLC, 0x5600);
+
+	/* 0x01B4: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_OPT, 0x0000);
+	/* 0x01B8: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_HPFHGAIN, 0x0100);
+	/* 0x01BC: */
+	snd_soc_component_write(component, SUNXI_DAC_DRC_HPFLGAIN, 0x0000);
 }
 
 static void dacdrc_enable(struct snd_soc_component *component, bool on)
@@ -334,36 +457,6 @@ static void dacdrc_enable(struct snd_soc_component *component, bool on)
 
 	if (on) {
 		if (dac_dap->drc_enable++ == 0) {
-			/* detect noise when ET enable */
-			snd_soc_component_update_bits(component, SUNXI_DAC_DRC_CTRL,
-				(0x1 << DAC_DRC_NOISE_DET_EN),
-				(0x1 << DAC_DRC_NOISE_DET_EN));
-
-			/* 0x0:RMS filter; 0x1:Peak filter */
-			snd_soc_component_update_bits(component, SUNXI_DAC_DRC_CTRL,
-				(0x1 << DAC_DRC_SIGNAL_SEL),
-				(0x1 << DAC_DRC_SIGNAL_SEL));
-
-			snd_soc_component_update_bits(component, SUNXI_DAC_DRC_CTRL,
-				(0x1 << DAC_DRC_GAIN_MAX_EN),
-				(0x1 << DAC_DRC_GAIN_MAX_EN));
-
-			snd_soc_component_update_bits(component, SUNXI_DAC_DRC_CTRL,
-				(0x1 << DAC_DRC_GAIN_MIN_EN),
-				(0x1 << DAC_DRC_GAIN_MIN_EN));
-
-			/* delay function enable */
-			snd_soc_component_update_bits(component, SUNXI_DAC_DRC_CTRL,
-				(0x1 << DAC_DRC_DELAY_BUF_EN),
-				(0x1 << DAC_DRC_DELAY_BUF_EN));
-
-			snd_soc_component_update_bits(component, SUNXI_DAC_DRC_CTRL,
-				(0x1 << DAC_DRC_LT_EN),
-				(0x1 << DAC_DRC_LT_EN));
-			snd_soc_component_update_bits(component, SUNXI_DAC_DRC_CTRL,
-				(0x1 << DAC_DRC_ET_EN),
-				(0x1 << DAC_DRC_ET_EN));
-
 			snd_soc_component_update_bits(component, SUNXI_DAC_DAP_CTL,
 				(0x1 << DDAP_DRC_EN),
 				(0x1 << DDAP_DRC_EN));
@@ -384,35 +477,6 @@ static void dacdrc_enable(struct snd_soc_component *component, bool on)
 			snd_soc_component_update_bits(component, SUNXI_DAC_DAP_CTL,
 				(0x1 << DDAP_DRC_EN),
 				(0x0 << DDAP_DRC_EN));
-
-			/* detect noise when ET enable */
-			snd_soc_component_update_bits(component, SUNXI_DAC_DRC_CTRL,
-				(0x1 << DAC_DRC_NOISE_DET_EN),
-				(0x0 << DAC_DRC_NOISE_DET_EN));
-
-			/* 0x0:RMS filter; 0x1:Peak filter */
-			snd_soc_component_update_bits(component, SUNXI_DAC_DRC_CTRL,
-				(0x1 << DAC_DRC_SIGNAL_SEL),
-				(0x0 << DAC_DRC_SIGNAL_SEL));
-
-			/* delay function enable */
-			snd_soc_component_update_bits(component, SUNXI_DAC_DRC_CTRL,
-				(0x1 << DAC_DRC_DELAY_BUF_EN),
-				(0x0 << DAC_DRC_DELAY_BUF_EN));
-
-			snd_soc_component_update_bits(component, SUNXI_DAC_DRC_CTRL,
-				(0x1 << DAC_DRC_GAIN_MAX_EN),
-				(0x0 << DAC_DRC_GAIN_MAX_EN));
-			snd_soc_component_update_bits(component, SUNXI_DAC_DRC_CTRL,
-				(0x1 << DAC_DRC_GAIN_MIN_EN),
-				(0x0 << DAC_DRC_GAIN_MIN_EN));
-
-			snd_soc_component_update_bits(component, SUNXI_DAC_DRC_CTRL,
-				(0x1 << DAC_DRC_LT_EN),
-				(0x0 << DAC_DRC_LT_EN));
-			snd_soc_component_update_bits(component, SUNXI_DAC_DRC_CTRL,
-				(0x1 << DAC_DRC_ET_EN),
-				(0x0 << DAC_DRC_ET_EN));
 		}
 	}
 }
@@ -938,6 +1002,539 @@ static const struct snd_soc_dapm_route sunxi_codec_dapm_routes[] = {
 	{"HpSpeaker", NULL, "HPOUTL"},
 };
 
+#if IS_ENABLED(CONFIG_SND_SUNXI_JACK_CODEC)
+/* jack work -> codec */
+static int sunxi_jack_codec_init(void *data);
+static void sunxi_jack_codec_exit(void *data);
+static int sunxi_jack_codec_suspend(void *data);
+static int sunxi_jack_codec_resume(void *data);
+static void sunxi_jack_codec_irq_clean(void *data);
+static void sunxi_jack_codec_det_irq_work(void *data, enum snd_jack_types *jack_type);
+static void sunxi_jack_codec_det_scan_work(void *data, enum snd_jack_types *jack_type);
+
+struct sunxi_jack_codec sunxi_jack_codec = {
+	.jack_init	= sunxi_jack_codec_init,
+	.jack_exit	= sunxi_jack_codec_exit,
+	.jack_suspend	= sunxi_jack_codec_suspend,
+	.jack_resume	= sunxi_jack_codec_resume,
+
+	.jack_irq_clean		= sunxi_jack_codec_irq_clean,
+	.jack_det_irq_work	= sunxi_jack_codec_det_irq_work,
+	.jack_det_scan_work	= sunxi_jack_codec_det_scan_work,
+};
+
+static int sunxi_jack_codec_init(void *data)
+{
+	struct sunxi_jack_codec_priv *jack_codec_priv = data;
+	struct regmap *regmap = jack_codec_priv->regmap;
+	unsigned int det_debouce_time_map;
+
+	SND_LOG_DEBUG(HLOG, "\n");
+
+	/* hp & mic det */
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0xffff << 0, 0x0 << 0);
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1f << MDATA_THRESHOLD,
+			   jack_codec_priv->det_threshold << MDATA_THRESHOLD);
+	regmap_update_bits(regmap, SUNXI_HMIC_STS, 0xffff << 0, 0x6000 << 0);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0xff << SELDETADCBF, 0x40 << SELDETADCBF);
+	if (jack_codec_priv->det_level == JACK_DETECT_LOW) {
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << AUTOPLEN, 0x1 << AUTOPLEN);
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << DETMODE, 0x0 << DETMODE);
+	} else {
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << AUTOPLEN, 0x0 << AUTOPLEN);
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << DETMODE, 0x1 << DETMODE);
+	}
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << JACKDETEN, 0x1 << JACKDETEN);
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << JACK_IN_IRQ_EN, 0x1 << JACK_IN_IRQ_EN);
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << JACK_OUT_IRQ_EN, 0x1 << JACK_OUT_IRQ_EN);
+
+	det_debouce_time_map = jack_codec_priv->det_debouce_time / 125;
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0xf << HMIC_N, det_debouce_time_map << HMIC_N);
+
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x3 << SELDETADCDB, 0x3 << SELDETADCDB);
+
+	/* enable when jack in */
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << HMICBIASEN, 0x0 << HMICBIASEN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << MICADCEN, 0x0 << MICADCEN);
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << MIC_DET_IRQ_EN, 0x0 << MIC_DET_IRQ_EN);
+
+	jack_codec_priv->irq_sta = JACK_IRQ_NULL;
+	jack_codec_priv->irq_time = JACK_IRQ_NORMAL;
+
+	return 0;
+}
+
+static void sunxi_jack_codec_exit(void *data)
+{
+	struct sunxi_jack_codec_priv *jack_codec_priv = data;
+	struct regmap *regmap = jack_codec_priv->regmap;
+
+	SND_LOG_DEBUG(HLOG, "\n");
+
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << JACK_IN_IRQ_EN, 0x0 << JACK_IN_IRQ_EN);
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << JACK_OUT_IRQ_EN, 0x0 << JACK_OUT_IRQ_EN);
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << MIC_DET_IRQ_EN, 0x0 << MIC_DET_IRQ_EN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << JACKDETEN, 0x0 << JACKDETEN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << MICADCEN, 0x0 << MICADCEN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << HMICBIASEN, 0x0 << HMICBIASEN);
+
+	return;
+}
+
+static int sunxi_jack_codec_suspend(void *data)
+{
+	struct sunxi_jack_codec_priv *jack_codec_priv = data;
+	struct regmap *regmap = jack_codec_priv->regmap;
+
+	SND_LOG_DEBUG(HLOG, "\n");
+
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << JACK_IN_IRQ_EN, 0x0 << JACK_IN_IRQ_EN);
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << JACK_OUT_IRQ_EN, 0x0 << JACK_OUT_IRQ_EN);
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << MIC_DET_IRQ_EN, 0x0 << MIC_DET_IRQ_EN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << JACKDETEN, 0x0 << JACKDETEN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << MICADCEN, 0x0 << MICADCEN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << HMICBIASEN, 0x0 << HMICBIASEN);
+
+	return 0;
+}
+
+static int sunxi_jack_codec_resume(void *data)
+{
+	struct sunxi_jack_codec_priv *jack_codec_priv = data;
+	struct regmap *regmap = jack_codec_priv->regmap;
+
+	SND_LOG_DEBUG(HLOG, "\n");
+
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << JACKDETEN, 0x1 << JACKDETEN);
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << JACK_IN_IRQ_EN, 0x1 << JACK_IN_IRQ_EN);
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << JACK_OUT_IRQ_EN, 0x1 << JACK_OUT_IRQ_EN);
+
+	return 0;
+}
+
+static void sunxi_jack_codec_irq_clean(void *data)
+{
+	unsigned int reg_val;
+	unsigned int jack_state;
+	struct sunxi_jack_codec_priv *jack_codec_priv = data;
+	struct regmap *regmap = jack_codec_priv->regmap;
+
+	SND_LOG_DEBUG(HLOG, "\n");
+
+	regmap_read(regmap, SUNXI_HMIC_STS, &jack_state);
+
+	/* jack in */
+	if (jack_state & (1 << JACK_DET_IIN_ST)) {
+		regmap_read(regmap, SUNXI_HMIC_STS, &reg_val);
+		reg_val |= 0x1 << JACK_DET_IIN_ST;
+		reg_val &= ~(0x1 << JACK_DET_OUT_ST);
+		regmap_write(regmap, SUNXI_HMIC_STS, reg_val);
+
+		jack_codec_priv->irq_sta = JACK_IRQ_IN;
+	}
+
+	/* jack out */
+	if (jack_state & (1 << JACK_DET_OUT_ST)) {
+		regmap_read(regmap, SUNXI_HMIC_STS, &reg_val);
+		reg_val &= ~(0x1 << JACK_DET_IIN_ST);
+		reg_val |= 0x1 << JACK_DET_OUT_ST;
+		regmap_write(regmap, SUNXI_HMIC_STS, reg_val);
+
+		jack_codec_priv->irq_sta = JACK_IRQ_OUT;
+	}
+
+	/* jack mic change */
+	if (jack_state & (1 << MIC_DET_ST)) {
+		regmap_read(regmap, SUNXI_HMIC_STS, &reg_val);
+		reg_val &= ~(0x1 << JACK_DET_IIN_ST);
+		reg_val &= ~(0x1 << JACK_DET_OUT_ST);
+		reg_val |= 0x1 << MIC_DET_ST;
+		regmap_write(regmap, SUNXI_HMIC_STS, reg_val);
+
+		jack_codec_priv->irq_sta = JACK_IRQ_MIC;
+	}
+
+	/* During scan mode, interrupts are not handled */
+	if (jack_codec_priv->irq_time == JACK_IRQ_SCAN)
+		jack_codec_priv->irq_sta = JACK_IRQ_NULL;
+
+	return;
+}
+
+static void sunxi_jack_codec_det_irq_work(void *data, enum snd_jack_types *jack_type)
+{
+	struct sunxi_jack_codec_priv *jack_codec_priv = data;
+	struct regmap *regmap = jack_codec_priv->regmap;
+	unsigned int reg_val;
+	unsigned int headset_basedata;
+	static struct timespec64 tv_mic;
+	static struct timespec64 tv_headset_plugin;
+
+	SND_LOG_DEBUG(HLOG, "\n");
+
+	switch (jack_codec_priv->irq_sta) {
+	case JACK_IRQ_OUT:
+		SND_LOG_DEBUG(HLOG, "jack out\n");
+		regmap_update_bits(regmap, SUNXI_HMIC_CTRL,
+				   0x1 << JACK_IN_IRQ_EN, 0x1 << JACK_IN_IRQ_EN);
+		regmap_update_bits(regmap, SUNXI_HMIC_CTRL,
+				   0x1 << JACK_OUT_IRQ_EN, 0x0 << JACK_OUT_IRQ_EN);
+
+		/* jack unplugged, no need to check mic */
+		regmap_update_bits(regmap, SUNXI_HMIC_CTRL,
+				   0x1 << MIC_DET_IRQ_EN, 0x0 << MIC_DET_IRQ_EN);
+
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG,
+				   0x1 << MICADCEN, 0x0 << MICADCEN);
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG,
+				   0x1 << HMICBIASEN, 0x0 << HMICBIASEN);
+
+		if (jack_codec_priv->hpmic_adc_swap > 0) {
+			regmap_update_bits(regmap, SUNXI_ADC_DG,
+					0x1 << AD_SWP, 0x0 << AD_SWP);
+		}
+
+		*jack_type = 0;
+	break;
+	case JACK_IRQ_IN:
+		SND_LOG_DEBUG(HLOG, "jack in\n");
+
+		regmap_update_bits(regmap, SUNXI_HMIC_CTRL,
+				   0x1 << JACK_IN_IRQ_EN, 0x0 << JACK_IN_IRQ_EN);
+		regmap_update_bits(regmap, SUNXI_HMIC_CTRL,
+				   0x1 << JACK_OUT_IRQ_EN, 0x1 << JACK_OUT_IRQ_EN);
+
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << HMICBIASEN, 0x1 << HMICBIASEN);
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << MICADCEN, 0x1 << MICADCEN);
+		msleep(500);
+		regmap_read(regmap, SUNXI_HMIC_STS, &reg_val);
+		headset_basedata = (reg_val >> HMIC_DATA) & 0x1f;
+		if (headset_basedata > jack_codec_priv->det_threshold) {
+			/* jack -> hp & mic */
+			*jack_type = SND_JACK_HEADSET;
+			if (jack_codec_priv->hpmic_adc_swap > 0) {
+				regmap_update_bits(regmap, SUNXI_ADC_DG,
+						0x1 << AD_SWP, 0x1 << AD_SWP);
+			}
+
+			/* get headset jack plugin */
+			ktime_get_real_ts64(&tv_headset_plugin);
+
+			if (headset_basedata > 3)
+				headset_basedata -= 3;
+			SND_LOG_DEBUG(HLOG, "jack headset_basedata -> %u\n", headset_basedata);
+			regmap_update_bits(regmap, SUNXI_HMIC_CTRL,
+					   0x1f << MDATA_THRESHOLD,
+					   headset_basedata << MDATA_THRESHOLD);
+			regmap_update_bits(regmap, SUNXI_HMIC_CTRL,
+					   0x1 << MIC_DET_IRQ_EN, 0x1 << MIC_DET_IRQ_EN);
+		} else {
+			regmap_update_bits(regmap, SUNXI_HMIC_CTRL,
+					   0x1 << MIC_DET_IRQ_EN, 0x0 << MIC_DET_IRQ_EN);
+			regmap_update_bits(regmap, SUNXI_MICBIAS_REG,
+					   0x1 << MICADCEN, 0x0 << MICADCEN);
+			regmap_update_bits(regmap, SUNXI_MICBIAS_REG,
+					   0x1 << HMICBIASEN, 0x0 << HMICBIASEN);
+			/* jack -> hp */
+			*jack_type = SND_JACK_HEADPHONE;
+		}
+	break;
+	case JACK_IRQ_MIC:
+		SND_LOG_DEBUG(HLOG, "jack butonn\n");
+		/* jack plugout, no need to check mic */
+		if (*jack_type == 0)
+			break;
+
+		/* Prevent accidental triggering of buttons when the headset is just plugged in */
+		ktime_get_real_ts64(&tv_mic);
+		if (abs(tv_mic.tv_sec - tv_headset_plugin.tv_sec) < 2)
+			break;
+
+		regmap_read(regmap, SUNXI_HMIC_STS, &reg_val);
+		reg_val = (reg_val & 0x1f00) >> 8;
+		if (reg_val == 0) {
+			*jack_type |= SND_JACK_BTN_0;
+		} else if (reg_val == 2) {
+			*jack_type |= SND_JACK_BTN_1;
+		} else if (reg_val == 4 || reg_val == 5) {
+			*jack_type |= SND_JACK_BTN_2;
+		} else if (reg_val == 1) {
+			*jack_type |= SND_JACK_BTN_3;
+		} else {
+			SND_LOG_DEBUG(HLOG, "unsupport jack butonn\n");
+		}
+	break;
+	default:
+		SND_LOG_DEBUG(HLOG, "irq status is invaild\n");
+	break;
+	}
+
+	return;
+}
+
+static void sunxi_jack_codec_det_scan_work(void *data, enum snd_jack_types *jack_type)
+{
+	struct sunxi_jack_codec_priv *jack_codec_priv = data;
+	struct regmap *regmap = jack_codec_priv->regmap;
+
+	SND_LOG_DEBUG(HLOG, "\n");
+
+	/* Change the detection mode to achieve the purpose of manually triggering the interrupt */
+	jack_codec_priv->irq_time = JACK_IRQ_SCAN;
+	if (jack_codec_priv->det_level == JACK_DETECT_LOW) {
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << AUTOPLEN, 0x0 << AUTOPLEN);
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << DETMODE, 0x1 << DETMODE);
+	} else {
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << AUTOPLEN, 0x1 << AUTOPLEN);
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << DETMODE, 0x0 << DETMODE);
+	}
+
+	SND_LOG_DEBUG(HLOG, "sleep\n");
+	msleep(500);	/* must ensure that the interrupt triggers */
+
+	jack_codec_priv->irq_time = JACK_IRQ_NORMAL;
+	if (jack_codec_priv->det_level == JACK_DETECT_LOW) {
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << AUTOPLEN, 0x1 << AUTOPLEN);
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << DETMODE, 0x0 << DETMODE);
+	} else {
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << AUTOPLEN, 0x0 << AUTOPLEN);
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << DETMODE, 0x1 << DETMODE);
+	}
+
+	return;
+}
+
+#elif IS_ENABLED(CONFIG_SND_SUNXI_JACK_EXTCON)
+/* jack work -> extcon */
+static int sunxi_jack_extcon_init(void *data);
+static void sunxi_jack_extcon_exit(void *data);
+static int sunxi_jack_extcon_suspend(void *data);
+static int sunxi_jack_extcon_resume(void *data);
+static void sunxi_jack_extcon_irq_clean(void *data);
+static void sunxi_jack_extcon_det_irq_work(void *data, enum snd_jack_types *jack_type);
+static void sunxi_jack_extcon_det_scan_work(void *data, enum snd_jack_types *jack_type);
+
+
+struct sunxi_jack_extcon sunxi_jack_extcon = {
+	.jack_init	= sunxi_jack_extcon_init,
+	.jack_exit	= sunxi_jack_extcon_exit,
+	.jack_suspend	= sunxi_jack_extcon_suspend,
+	.jack_resume	= sunxi_jack_extcon_resume,
+
+	.jack_irq_clean		= sunxi_jack_extcon_irq_clean,
+	.jack_det_irq_work	= sunxi_jack_extcon_det_irq_work,
+	.jack_det_scan_work	= sunxi_jack_extcon_det_scan_work,
+};
+
+static int sunxi_jack_extcon_init(void *data)
+{
+	struct sunxi_jack_extcon_priv *jack_extcon_priv = data;
+	struct regmap *regmap = jack_extcon_priv->regmap;
+	unsigned int det_debouce_time_map;
+
+	SND_LOG_DEBUG(HLOG, "\n");
+
+	/* hp & mic det */
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0xffff << 0, 0x0 << 0);
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1f << MDATA_THRESHOLD,
+			   jack_extcon_priv->det_threshold << MDATA_THRESHOLD);
+	regmap_update_bits(regmap, SUNXI_HMIC_STS, 0xffff << 0, 0x6000 << 0);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0xff << SELDETADCBF, 0x40 << SELDETADCBF);
+	if (jack_extcon_priv->det_level == JACK_DETECT_LOW) {
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << AUTOPLEN, 0x1 << AUTOPLEN);
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << DETMODE, 0x0 << DETMODE);
+	} else {
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << AUTOPLEN, 0x0 << AUTOPLEN);
+		regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << DETMODE, 0x1 << DETMODE);
+	}
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << JACKDETEN, 0x1 << JACKDETEN);
+
+	det_debouce_time_map = jack_extcon_priv->det_debouce_time / 125;
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0xf << HMIC_N, det_debouce_time_map << HMIC_N);
+
+	/* enable when jack in */
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << HMICBIASEN, 0x0 << HMICBIASEN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << MICADCEN, 0x0 << MICADCEN);
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << MIC_DET_IRQ_EN, 0x0 << MIC_DET_IRQ_EN);
+
+	jack_extcon_priv->irq_sta = JACK_IRQ_NULL;
+
+	return 0;
+}
+
+static void sunxi_jack_extcon_exit(void *data)
+{
+	struct sunxi_jack_extcon_priv *jack_extcon_priv = data;
+	struct regmap *regmap = jack_extcon_priv->regmap;
+
+	SND_LOG_DEBUG(HLOG, "\n");
+
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << MIC_DET_IRQ_EN, 0x0 << MIC_DET_IRQ_EN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << JACKDETEN, 0x0 << JACKDETEN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << MICADCEN, 0x0 << MICADCEN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << HMICBIASEN, 0x0 << HMICBIASEN);
+
+	return;
+}
+
+static int sunxi_jack_extcon_suspend(void *data)
+{
+	struct sunxi_jack_extcon_priv *jack_extcon_priv = data;
+	struct regmap *regmap = jack_extcon_priv->regmap;
+
+	SND_LOG_DEBUG(HLOG, "\n");
+
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << MIC_DET_IRQ_EN, 0x0 << MIC_DET_IRQ_EN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << JACKDETEN, 0x0 << JACKDETEN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << MICADCEN, 0x0 << MICADCEN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << HMICBIASEN, 0x0 << HMICBIASEN);
+
+	return 0;
+}
+
+static int sunxi_jack_extcon_resume(void *data)
+{
+	struct sunxi_jack_extcon_priv *jack_extcon_priv = data;
+	struct regmap *regmap = jack_extcon_priv->regmap;
+
+	SND_LOG_DEBUG(HLOG, "\n");
+
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << JACKDETEN, 0x1 << JACKDETEN);
+
+	return 0;
+}
+
+static void sunxi_jack_extcon_irq_clean(void *data)
+{
+	unsigned int reg_val;
+	unsigned int jack_state;
+	struct sunxi_jack_extcon_priv *jack_extcon_priv = data;
+	struct regmap *regmap = jack_extcon_priv->regmap;
+
+	SND_LOG_DEBUG(HLOG, "\n");
+
+	regmap_read(regmap, SUNXI_HMIC_STS, &jack_state);
+
+	/* jack mic change */
+	if (jack_state & (1 << MIC_DET_ST)) {
+		regmap_read(regmap, SUNXI_HMIC_STS, &reg_val);
+		reg_val &= ~(0x1 << JACK_DET_IIN_ST);
+		reg_val &= ~(0x1 << JACK_DET_OUT_ST);
+		reg_val |= 0x1 << MIC_DET_ST;
+		regmap_write(regmap, SUNXI_HMIC_STS, reg_val);
+
+		jack_extcon_priv->irq_sta = JACK_IRQ_MIC;
+	} else {
+		SND_LOG_WARN(HLOG, "unsupport jack irq type\n");
+	}
+
+	return;
+}
+
+static void sunxi_jack_extcon_det_irq_work(void *data, enum snd_jack_types *jack_type)
+{
+	struct sunxi_jack_extcon_priv *jack_extcon_priv = data;
+	struct regmap *regmap = jack_extcon_priv->regmap;
+	unsigned int reg_val;
+	static struct timespec64 tv_mic;
+
+	SND_LOG_DEBUG(HLOG, "\n");
+
+	if (jack_extcon_priv->irq_sta != JACK_IRQ_MIC) {
+		SND_LOG_DEBUG(HLOG, "unsupport jack irq type\n");
+		return;
+	}
+
+	SND_LOG_DEBUG(HLOG, "jack butonn\n");
+
+	/* Prevent accidental triggering of buttons when the headset is just plugged in */
+	ktime_get_real_ts64(&tv_mic);
+	if (abs(tv_mic.tv_sec - jack_extcon_priv->tv_headset_plugin.tv_sec) < 2)
+		return;
+
+	regmap_read(regmap, SUNXI_HMIC_STS, &reg_val);
+	reg_val = (reg_val & 0x1f00) >> 8;
+	if (reg_val == 0) {
+		*jack_type |= SND_JACK_BTN_0;
+	} else if (reg_val == 2) {
+		*jack_type |= SND_JACK_BTN_1;
+	} else if (reg_val == 4 || reg_val == 5) {
+		*jack_type |= SND_JACK_BTN_2;
+	} else if (reg_val == 1) {
+		*jack_type |= SND_JACK_BTN_3;
+	} else {
+		SND_LOG_DEBUG(HLOG, "unsupport jack butonn\n");
+	}
+
+	return;
+}
+
+static void sunxi_jack_extcon_det_scan_work(void *data, enum snd_jack_types *jack_type)
+{
+	struct sunxi_jack_extcon *jack_extcon = &sunxi_jack_extcon;
+	struct sunxi_jack_extcon_priv *jack_extcon_priv = data;
+	struct regmap *regmap = jack_extcon_priv->regmap;
+	int i;
+	int count = 5;
+	unsigned int reg_val;
+	unsigned int headset_basedata;
+	int interval_ms = 10;
+
+	SND_LOG_DEBUG(HLOG, "\n");
+
+	if (jack_extcon->jack_plug_sta == JACK_PLUG_STA_OUT) {
+		*jack_type = 0;
+		return;
+	}
+
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << HMICBIASEN, 0x1 << HMICBIASEN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << MICADCEN, 0x1 << MICADCEN);
+
+	sunxi_jack_typec_mic_gnd_set(&jack_extcon->jack_typec_cfg, 0);
+	msleep(100);
+	for (i = 0; i < count; i++) {
+		regmap_read(regmap, SUNXI_HMIC_STS, &reg_val);
+		reg_val = (reg_val >> HMIC_DATA) & 0x1f;
+		SND_LOG_DEBUG(HLOG, "HMIC data %u\n", reg_val);
+		if (reg_val >= jack_extcon_priv->det_threshold)
+			goto jack_headset;
+		msleep(interval_ms);
+	}
+
+	sunxi_jack_typec_mic_gnd_set(&jack_extcon->jack_typec_cfg, 1);
+	msleep(100);
+	for (i = 0; i < count; i++) {
+		regmap_read(regmap, SUNXI_HMIC_STS, &reg_val);
+		reg_val = (reg_val >> HMIC_DATA) & 0x1f;
+		SND_LOG_DEBUG(HLOG, "HMIC data %u\n", reg_val);
+		if (reg_val >= jack_extcon_priv->det_threshold)
+			goto jack_headset;
+		msleep(interval_ms);
+	}
+
+	/* jack -> hp */
+	*jack_type = SND_JACK_HEADPHONE;
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << MIC_DET_IRQ_EN, 0x0 << MIC_DET_IRQ_EN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << HMICBIASEN, 0x0 << HMICBIASEN);
+	regmap_update_bits(regmap, SUNXI_MICBIAS_REG, 0x1 << MICADCEN, 0x0 << MICADCEN);
+	return;
+
+jack_headset:
+	/* jack -> hp & mic */
+	*jack_type = SND_JACK_HEADSET;
+	regmap_read(regmap, SUNXI_HMIC_STS, &reg_val);
+	headset_basedata = (reg_val >> HMIC_DATA) & 0x1f;
+	if (headset_basedata > 3)
+		headset_basedata -= 3;
+	SND_LOG_DEBUG(HLOG, "jack headset_basedata -> %u\n", headset_basedata);
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL,
+			   0x1f << MDATA_THRESHOLD,
+			   headset_basedata << MDATA_THRESHOLD);
+	ktime_get_real_ts64(&jack_extcon_priv->tv_headset_plugin);
+	regmap_update_bits(regmap, SUNXI_HMIC_CTRL, 0x1 << MIC_DET_IRQ_EN, 0x1 << MIC_DET_IRQ_EN);
+}
+#endif
+
 static void sunxi_codec_init(struct snd_soc_component *component)
 {
 	struct sunxi_codec_info *sunxi_codec = snd_soc_component_get_drvdata(component);
@@ -1128,7 +1725,7 @@ static int sunxi_codec_hw_params(struct snd_pcm_substream *substream,
 		}
 		break;
 	default:
-		SOUND_LOG_ERR("only support mono or stereo mode.\n");
+		SND_LOG_ERR(HLOG, "only support mono or stereo mode.\n");
 		return -EINVAL;
 	}
 
@@ -1145,53 +1742,53 @@ static int sunxi_codec_set_sysclk(struct snd_soc_dai *dai,
 	case	0:
 		/* For setting the clk source to 90.3168M to surpport playback */
 		if (clk_set_parent(sunxi_codec->dacclk, sunxi_codec->pllcomdiv5)) {
-			SOUND_LOG_ERR("set parent of dacclk to pllcomdiv5 failed\n");
+			SND_LOG_ERR(HLOG, "set parent of dacclk to pllcomdiv5 failed\n");
 			return -EINVAL;
 		}
 
 		if (clk_set_rate(sunxi_codec->dacclk, freq)) {
-			SOUND_LOG_ERR("codec set dac clk rate failed\n");
+			SND_LOG_ERR(HLOG, "codec set dac clk rate failed\n");
 			return -EINVAL;
 		}
 		break;
 	case	1:
 		/* For setting the clk source to 90.3168M to surpport capture */
 		if (clk_set_parent(sunxi_codec->adcclk, sunxi_codec->pllcomdiv5)) {
-			SOUND_LOG_ERR("set parent of adcclk to pllcomdiv5 failed\n");
+			SND_LOG_ERR(HLOG, "set parent of adcclk to pllcomdiv5 failed\n");
 			return -EINVAL;
 		}
 
 		if (clk_set_rate(sunxi_codec->adcclk, freq)) {
-			SOUND_LOG_ERR("codec set adc clk rate failed\n");
+			SND_LOG_ERR(HLOG, "codec set adc clk rate failed\n");
 			return -EINVAL;
 		}
 		break;
 	case	2:
 		/* For setting the clk source to 98.304M to surpport playback */
 		if (clk_set_parent(sunxi_codec->dacclk, sunxi_codec->pllclk)) {
-			SOUND_LOG_ERR("set parent of dacclk to pllclk failed\n");
+			SND_LOG_ERR(HLOG, "set parent of dacclk to pllclk failed\n");
 			return -EINVAL;
 		}
 
 		if (clk_set_rate(sunxi_codec->dacclk, freq)) {
-			SOUND_LOG_ERR("codec set dac clk rate failed\n");
+			SND_LOG_ERR(HLOG, "codec set dac clk rate failed\n");
 			return -EINVAL;
 		}
 		break;
 	case	3:
 		/* For setting the clk source to 98.304M to surpport capture */
 		if (clk_set_parent(sunxi_codec->adcclk, sunxi_codec->pllclk)) {
-			SOUND_LOG_ERR("set parent of adcclk to pllclk failed\n");
+			SND_LOG_ERR(HLOG, "set parent of adcclk to pllclk failed\n");
 			return -EINVAL;
 		}
 
 		if (clk_set_rate(sunxi_codec->adcclk, freq)) {
-			SOUND_LOG_ERR("codec set adc clk rate failed\n");
+			SND_LOG_ERR(HLOG, "codec set adc clk rate failed\n");
 			return -EINVAL;
 		}
 		break;
 	default:
-		SOUND_LOG_ERR("Bad clk params input!\n");
+		SND_LOG_ERR(HLOG, "Bad clk params input!\n");
 		return -EINVAL;
 	}
 
@@ -1305,11 +1902,14 @@ static int sunxi_codec_probe(struct snd_soc_component *component)
 {
 	int ret;
 	struct snd_soc_dapm_context *dapm = &component->dapm;
+#if IS_ENABLED(CONFIG_SND_SUNXI_JACK_CODEC) || IS_ENABLED(CONFIG_SND_SUNXI_JACK_EXTCON)
+	struct sunxi_codec_info *codec = snd_soc_component_get_drvdata(component);
+#endif
 
 	ret = snd_soc_add_component_controls(component, sunxi_codec_controls,
 					ARRAY_SIZE(sunxi_codec_controls));
 	if (ret)
-		SOUND_LOG_ERR("failed to register codec controls!\n");
+		SND_LOG_ERR(HLOG, "failed to register codec controls!\n");
 
 	snd_soc_dapm_new_controls(dapm, sunxi_codec_dapm_widgets,
 				ARRAY_SIZE(sunxi_codec_dapm_widgets));
@@ -1318,12 +1918,31 @@ static int sunxi_codec_probe(struct snd_soc_component *component)
 
 	sunxi_codec_init(component);
 
+#if IS_ENABLED(CONFIG_SND_SUNXI_JACK_CODEC)
+	/* jack init -> codec */
+	codec->jack_codec_priv.regmap = codec->regmap;
+	sunxi_jack_codec.pdev = codec->pdev;
+	sunxi_jack_codec.data = (void *)(&codec->jack_codec_priv);
+	snd_sunxi_jack_codec_init((void *)(&sunxi_jack_codec));
+#elif IS_ENABLED(CONFIG_SND_SUNXI_JACK_EXTCON)
+	/* jack init -> extcon */
+	codec->jack_extcon_priv.regmap = codec->regmap;
+	sunxi_jack_extcon.pdev = codec->pdev;
+	sunxi_jack_extcon.data = (void *)(&codec->jack_extcon_priv);
+	snd_sunxi_jack_extcon_init((void *)(&sunxi_jack_extcon));
+#endif
 	return 0;
 }
 
 static void sunxi_codec_remove(struct snd_soc_component *component)
 {
-
+#if IS_ENABLED(CONFIG_SND_SUNXI_JACK_CODEC)
+	/* jack exit -> codec */
+	snd_sunxi_jack_codec_exit((void *)(&sunxi_jack_codec));
+#elif IS_ENABLED(CONFIG_SND_SUNXI_JACK_EXTCON)
+	/* jack exit -> extcon */
+	snd_sunxi_jack_extcon_exit((void *)(&sunxi_jack_extcon));
+#endif
 }
 
 static int save_audio_reg(struct sunxi_codec_info *sunxi_codec)
@@ -1357,7 +1976,7 @@ static int sunxi_codec_suspend(struct snd_soc_component *component)
 	struct sunxi_codec_info *sunxi_codec = snd_soc_component_get_drvdata(component);
 	struct codec_spk_config *spk_cfg = &(sunxi_codec->spk_config);
 
-	SOUND_LOG_DEBUG("Enter\n");
+	SND_LOG_DEBUG(HLOG, "Enter\n");
 	save_audio_reg(sunxi_codec);
 
 	if (spk_cfg->used)
@@ -1377,7 +1996,7 @@ static int sunxi_codec_suspend(struct snd_soc_component *component)
 	clk_disable_unprepare(sunxi_codec->codec_clk_bus);
 	reset_control_assert(sunxi_codec->codec_clk_rst);
 
-	SOUND_LOG_DEBUG("End\n");
+	SND_LOG_DEBUG(HLOG, "End\n");
 
 	return 0;
 }
@@ -1388,63 +2007,63 @@ static int sunxi_codec_resume(struct snd_soc_component *component)
 	struct codec_spk_config *spk_cfg = &(sunxi_codec->spk_config);
 	unsigned int ret;
 
-	SOUND_LOG_DEBUG("Enter\n");
+	SND_LOG_DEBUG(HLOG, "Enter\n");
 
 	if (sunxi_codec->vol_supply.avcc) {
 		ret = regulator_enable(sunxi_codec->vol_supply.avcc);
 		if (ret)
-			SOUND_LOG_ERR("resume avcc enable failed!\n");
+			SND_LOG_ERR(HLOG, "resume avcc enable failed!\n");
 	}
 
 	if (sunxi_codec->vol_supply.cpvin) {
 		ret = regulator_enable(sunxi_codec->vol_supply.cpvin);
 		if (ret)
-			SOUND_LOG_ERR("resume cpvin enable failed!\n");
+			SND_LOG_ERR(HLOG, "resume cpvin enable failed!\n");
 	}
 
 	if (clk_set_rate(sunxi_codec->pllcom, 451584000)) {
-		SOUND_LOG_ERR("resume codec source set pllcom rate failed\n");
+		SND_LOG_ERR(HLOG, "resume codec source set pllcom rate failed\n");
 		return -EBUSY;
 
 	}
 
 	if (clk_set_rate(sunxi_codec->pllclk, 98304000)) {
-		SOUND_LOG_ERR("resume codec source set pllclk rate failed\n");
+		SND_LOG_ERR(HLOG, "resume codec source set pllclk rate failed\n");
 		return -EBUSY;
 	}
 
 	if (reset_control_deassert(sunxi_codec->codec_clk_rst)) {
-		SOUND_LOG_ERR("resume deassert the codec reset failed\n");
+		SND_LOG_ERR(HLOG, "resume deassert the codec reset failed\n");
 		return -EBUSY;
 	}
 
 	if (clk_prepare_enable(sunxi_codec->codec_clk_bus)) {
-		SOUND_LOG_ERR("enable codec bus clk failed, resume exit\n");
+		SND_LOG_ERR(HLOG, "enable codec bus clk failed, resume exit\n");
 		return -EBUSY;
 	}
 
 	if (clk_prepare_enable(sunxi_codec->pllclk)) {
-		SOUND_LOG_ERR("enable pllclk failed, resume exit\n");
+		SND_LOG_ERR(HLOG, "enable pllclk failed, resume exit\n");
 		return -EBUSY;
 	}
 
 	if (clk_prepare_enable(sunxi_codec->pllcom)) {
-		SOUND_LOG_ERR("enable pllcom failed, resume exit\n");
+		SND_LOG_ERR(HLOG, "enable pllcom failed, resume exit\n");
 		return -EBUSY;
 	}
 
 	if (clk_prepare_enable(sunxi_codec->pllcomdiv5)) {
-		SOUND_LOG_ERR("enable pllcomdiv5 failed, resume exit\n");
+		SND_LOG_ERR(HLOG, "enable pllcomdiv5 failed, resume exit\n");
 		return -EBUSY;
 	}
 
 	if (clk_prepare_enable(sunxi_codec->dacclk)) {
-		SOUND_LOG_ERR("enable dacclk failed, resume exit\n");
+		SND_LOG_ERR(HLOG, "enable dacclk failed, resume exit\n");
 		return -EBUSY;
 	}
 
 	if (clk_prepare_enable(sunxi_codec->adcclk)) {
-		SOUND_LOG_ERR("enable  adcclk failed, resume exit\n");
+		SND_LOG_ERR(HLOG, "enable  adcclk failed, resume exit\n");
 		clk_disable_unprepare(sunxi_codec->adcclk);
 		return -EBUSY;
 	}
@@ -1457,7 +2076,7 @@ static int sunxi_codec_resume(struct snd_soc_component *component)
 	sunxi_codec_init(component);
 	echo_audio_reg(sunxi_codec);
 
-	SOUND_LOG_DEBUG("End\n");
+	SND_LOG_DEBUG(HLOG, "End\n");
 
 	return 0;
 }
@@ -1535,17 +2154,17 @@ static ssize_t store_audio_reg(struct device *dev, struct device_attribute *attr
 
 	ret = sscanf(buf, "%d,0x%x,0x%x", &rw_flag,
 			&input_reg_offset, &input_reg_val);
-	SOUND_LOG_INFO("ret:%d, reg_offset:%d, reg_val:0x%x\n",
+	SND_LOG_INFO(HLOG, "ret:%d, reg_offset:%d, reg_val:0x%x\n",
 			ret, input_reg_offset, input_reg_val);
 
 	if (!(rw_flag == 1 || rw_flag == 0)) {
-		SOUND_LOG_ERR("not rw_flag\n");
+		SND_LOG_ERR(HLOG, "not rw_flag\n");
 		ret = count;
 		goto out;
 	}
 
 	if (input_reg_offset > SUNXI_BIAS_REG) {
-		SOUND_LOG_ERR("the reg offset[0x%03x] > SUNXI_BIAS_REG[0x%03x]\n",
+		SND_LOG_ERR(HLOG, "the reg offset[0x%03x] > SUNXI_BIAS_REG[0x%03x]\n",
 			      input_reg_offset, SUNXI_BIAS_REG);
 		ret = count;
 		goto out;
@@ -1557,7 +2176,7 @@ static ssize_t store_audio_reg(struct device *dev, struct device_attribute *attr
 	} else {
 		regmap_read(sunxi_codec->regmap,
 				input_reg_offset, &input_reg_val);
-		SOUND_LOG_INFO("\n\n Reg[0x%x] : 0x%08x\n\n",
+		SND_LOG_INFO(HLOG, "\n\n Reg[0x%x] : 0x%08x\n\n",
 				input_reg_offset, input_reg_val);
 	}
 	ret = count;
@@ -1606,41 +2225,42 @@ static int sunxi_codec_regulator_init(struct platform_device *pdev,
 
 	sunxi_codec->vol_supply.avcc = regulator_get(&pdev->dev, "avcc");
 	if (IS_ERR(sunxi_codec->vol_supply.avcc)) {
-		SOUND_LOG_ERR("get audio avcc failed\n");
+		SND_LOG_ERR(HLOG, "get audio avcc failed\n");
 		goto err_regulator;
 	} else {
 		ret = regulator_set_voltage(sunxi_codec->vol_supply.avcc,
 							1800000, 1800000);
 		if (ret) {
-			SOUND_LOG_ERR("audiocodec avcc set vol failed\n");
+			SND_LOG_ERR(HLOG, "audiocodec avcc set vol failed\n");
 			goto err_regulator_avcc;
 		}
 
 		ret = regulator_enable(sunxi_codec->vol_supply.avcc);
 		if (ret) {
-			SOUND_LOG_ERR("avcc enable failed!\n");
+			SND_LOG_ERR(HLOG, "avcc enable failed!\n");
 			goto err_regulator_avcc;
 		}
 	}
 
 	sunxi_codec->vol_supply.cpvin = regulator_get(&pdev->dev, "cpvin");
 	if (IS_ERR(sunxi_codec->vol_supply.cpvin)) {
-		SOUND_LOG_ERR("get cpvin failed\n");
+		SND_LOG_ERR(HLOG, "get cpvin failed\n");
 		goto err_regulator_avcc;
 	} else {
 		ret = regulator_set_voltage(sunxi_codec->vol_supply.cpvin,
 							1800000, 1800000);
 		if (ret) {
-			SOUND_LOG_ERR("cpvin set vol failed\n");
+			SND_LOG_ERR(HLOG, "cpvin set vol failed\n");
 			goto err_regulator_cpvin;
 		}
 
 		ret = regulator_enable(sunxi_codec->vol_supply.cpvin);
 		if (ret) {
-			SOUND_LOG_ERR("cpvin enable failed!\n");
+			SND_LOG_ERR(HLOG, "cpvin enable failed!\n");
 			goto err_regulator_cpvin;
 		}
 	}
+
 	return 0;
 
 err_regulator_cpvin:
@@ -1666,61 +2286,61 @@ static int sunxi_codec_clk_init(struct device_node *np,
 	sunxi_codec->codec_clk_rst = devm_reset_control_get(&pdev->dev, NULL);
 
 	if (reset_control_deassert(sunxi_codec->codec_clk_rst)) {
-		SOUND_LOG_ERR("deassert the codec reset failed\n");
+		SND_LOG_ERR(HLOG, "deassert the codec reset failed\n");
 		goto err_devm_kfree;
 	}
 
 	if (clk_set_parent(sunxi_codec->pllcomdiv5, sunxi_codec->pllcom)) {
-		SOUND_LOG_ERR("set parent of pllcomdiv5 to pllcom failed\n");
+		SND_LOG_ERR(HLOG, "set parent of pllcomdiv5 to pllcom failed\n");
 		goto err_devm_kfree;
 	}
 
 	if (clk_set_parent(sunxi_codec->dacclk, sunxi_codec->pllcomdiv5)) {
-		SOUND_LOG_ERR("set parent of dacclk to pllcomdiv5 failed\n");
+		SND_LOG_ERR(HLOG, "set parent of dacclk to pllcomdiv5 failed\n");
 		goto err_devm_kfree;
 	}
 
 	if (clk_set_parent(sunxi_codec->adcclk, sunxi_codec->pllcomdiv5)) {
-		SOUND_LOG_ERR("set parent of adcclk to pllcomdiv5 failed\n");
+		SND_LOG_ERR(HLOG, "set parent of adcclk to pllcomdiv5 failed\n");
 		goto err_devm_kfree;
 	}
 
 	if (clk_set_rate(sunxi_codec->pllcom, 451584000)) {
-		SOUND_LOG_ERR("codec source set pllcom rate failed\n");
+		SND_LOG_ERR(HLOG, "codec source set pllcom rate failed\n");
 		goto err_devm_kfree;
 	}
 
 	if (clk_set_rate(sunxi_codec->pllclk, 98304000)) {
-		SOUND_LOG_ERR("codec source set pllclk rate failed\n");
+		SND_LOG_ERR(HLOG, "codec source set pllclk rate failed\n");
 		goto err_devm_kfree;
 	}
 
 	if (clk_prepare_enable(sunxi_codec->codec_clk_bus)) {
-		SOUND_LOG_ERR("codec clk bus enable failed\n");
+		SND_LOG_ERR(HLOG, "codec clk bus enable failed\n");
 	}
 
 	if (clk_prepare_enable(sunxi_codec->pllclk)) {
-		SOUND_LOG_ERR("pllclk enable failed\n");
+		SND_LOG_ERR(HLOG, "pllclk enable failed\n");
 		goto err_bus_kfree;
 	}
 
 	if (clk_prepare_enable(sunxi_codec->pllcom)) {
-		SOUND_LOG_ERR("pllcom enable failed\n");
+		SND_LOG_ERR(HLOG, "pllcom enable failed\n");
 		goto err_pllclk_kfree;
 	}
 
 	if (clk_prepare_enable(sunxi_codec->pllcomdiv5)) {
-		SOUND_LOG_ERR("pllcomdiv5 enable failed\n");
+		SND_LOG_ERR(HLOG, "pllcomdiv5 enable failed\n");
 		goto err_pllcom_kfree;
 	}
 
 	if (clk_prepare_enable(sunxi_codec->dacclk)) {
-		SOUND_LOG_ERR("dacclk enable failed\n");
+		SND_LOG_ERR(HLOG, "dacclk enable failed\n");
 		goto err_pllcomdiv5_kfree;
 	}
 
 	if (clk_prepare_enable(sunxi_codec->adcclk)) {
-		SOUND_LOG_ERR("moduleclk enable failed\n");
+		SND_LOG_ERR(HLOG, "moduleclk enable failed\n");
 		goto err_dacclk_kfree;
 	}
 	return 0;
@@ -1748,7 +2368,7 @@ static int sunxi_codec_parse_params(struct device_node *np,
 	/* get the special property form the board.dts */
 	ret = of_property_read_u32(np, "digital_vol", &temp_val);
 	if (ret < 0) {
-		SOUND_LOG_WARN("digital volume get failed, use default vol\n");
+		SND_LOG_WARN(HLOG, "digital volume get failed, use default vol\n");
 		sunxi_codec->digital_vol = 0;
 	} else {
 		sunxi_codec->digital_vol = temp_val;
@@ -1757,7 +2377,7 @@ static int sunxi_codec_parse_params(struct device_node *np,
 	/* lineout volume */
 	ret = of_property_read_u32(np, "lineout_vol", &temp_val);
 	if (ret < 0) {
-		SOUND_LOG_WARN("lineout volume get failed, use default vol\n");
+		SND_LOG_WARN(HLOG, "lineout volume get failed, use default vol\n");
 		sunxi_codec->lineout_vol = 0;
 	} else {
 		sunxi_codec->lineout_vol = temp_val;
@@ -1766,7 +2386,7 @@ static int sunxi_codec_parse_params(struct device_node *np,
 	/* headphone volume */
 	ret = of_property_read_u32(np, "headphonegain", &temp_val);
 	if (ret < 0) {
-		SOUND_LOG_WARN("headphonegain volume get failed, use default vol\n");
+		SND_LOG_WARN(HLOG, "headphonegain volume get failed, use default vol\n");
 		sunxi_codec->headphonegain = 0;
 	} else {
 		sunxi_codec->headphonegain = temp_val;
@@ -1775,23 +2395,85 @@ static int sunxi_codec_parse_params(struct device_node *np,
 	/* mic gain for capturing */
 	ret = of_property_read_u32(np, "mic1gain", &temp_val);
 	if (ret < 0) {
-		SOUND_LOG_WARN("mic1gain get failed, use default vol\n");
+		SND_LOG_WARN(HLOG, "mic1gain get failed, use default vol\n");
 		sunxi_codec->mic1gain = 32;
 	} else {
 		sunxi_codec->mic1gain = temp_val;
 	}
 	ret = of_property_read_u32(np, "mic2gain", &temp_val);
 	if (ret < 0) {
-		SOUND_LOG_WARN("mic2gain get failed, use default vol\n");
+		SND_LOG_WARN(HLOG, "mic2gain get failed, use default vol\n");
 		sunxi_codec->mic2gain = 32;
 	} else {
 		sunxi_codec->mic2gain = temp_val;
 	}
 
+#if IS_ENABLED(CONFIG_SND_SUNXI_JACK_CODEC)
+	/* jack param -> codec */
+	ret = of_property_read_u32(np, "hpmic_adc_swap", &temp_val);
+	if (ret < 0) {
+		sunxi_codec->jack_codec_priv.hpmic_adc_swap = 0;
+	} else {
+		sunxi_codec->jack_codec_priv.hpmic_adc_swap = temp_val;
+	}
+	pr_err("hpmic_adc_swap: %d\n", sunxi_codec->jack_codec_priv.hpmic_adc_swap);
+	ret = of_property_read_u32(np, "jack-det-level", &temp_val);
+	if (ret < 0) {
+		sunxi_codec->jack_codec_priv.det_level = 0;
+	} else {
+		if (temp_val > 0)
+			sunxi_codec->jack_codec_priv.det_level = 1;
+		else
+			sunxi_codec->jack_codec_priv.det_level = 0;
+	}
+	ret = of_property_read_u32(np, "jack-det-threshold", &temp_val);
+	if (ret < 0 || temp_val > 0x1f) {
+		sunxi_codec->jack_codec_priv.det_threshold = 8; /* AW1855 default 8 */
+	} else {
+		sunxi_codec->jack_codec_priv.det_threshold = temp_val;
+	}
+	ret = of_property_read_u32(np, "jack-det-debouce-time", &temp_val);
+	if (ret < 0 || temp_val > (125 * (0xf + 1))) {
+		sunxi_codec->jack_codec_priv.det_debouce_time = 250; /* AW1855 default 250ms */
+	} else {
+		sunxi_codec->jack_codec_priv.det_debouce_time = temp_val;
+	}
+#elif IS_ENABLED(CONFIG_SND_SUNXI_JACK_EXTCON)
+	/* jack param -> extcon */
+	ret = of_property_read_u32(np, "hpmic_adc_swap", &temp_val);
+	if (ret < 0) {
+		sunxi_codec->jack_extcon_priv.hpmic_adc_swap = 0;
+	} else {
+		sunxi_codec->jack_extcon_priv.hpmic_adc_swap = temp_val;
+	}
+	pr_err("hpmic_adc_swap: %d\n", sunxi_codec->jack_extcon_priv.hpmic_adc_swap);
+	ret = of_property_read_u32(np, "jack-det-level", &temp_val);
+	if (ret < 0) {
+		sunxi_codec->jack_extcon_priv.det_level = 0;
+	} else {
+		if (temp_val > 0)
+			sunxi_codec->jack_extcon_priv.det_level = 1;
+		else
+			sunxi_codec->jack_extcon_priv.det_level = 0;
+	}
+	ret = of_property_read_u32(np, "jack-det-threshold", &temp_val);
+	if (ret < 0 || temp_val > 0x1f) {
+		sunxi_codec->jack_extcon_priv.det_threshold = 8; /* AW1855 default 8 */
+	} else {
+		sunxi_codec->jack_extcon_priv.det_threshold = temp_val;
+	}
+	ret = of_property_read_u32(np, "jack-det-debouce-time", &temp_val);
+	if (ret < 0 || temp_val > (125 * (0xf + 1))) {
+		sunxi_codec->jack_extcon_priv.det_debouce_time = 250; /* AW1855 default 250ms */
+	} else {
+		sunxi_codec->jack_extcon_priv.det_debouce_time = temp_val;
+	}
+#endif
+
 	/* Pa's delay time(ms) to work fine */
 	ret = of_property_read_u32(np, "pa_msleep_time", &temp_val);
 	if (ret < 0) {
-		SOUND_LOG_WARN("pa_msleep get failed, use default vol\n");
+		SND_LOG_WARN(HLOG, "pa_msleep get failed, use default vol\n");
 		sunxi_codec->spk_config.pa_msleep = 160;
 	} else {
 		sunxi_codec->spk_config.pa_msleep = temp_val;
@@ -1800,13 +2482,13 @@ static int sunxi_codec_parse_params(struct device_node *np,
 	/* PA/SPK enable property */
 	ret = of_property_read_u32(np, "pa_level", &temp_val);
 	if (ret < 0) {
-		SOUND_LOG_WARN("pa_level get failed, use default vol\n");
+		SND_LOG_WARN(HLOG, "pa_level get failed, use default vol\n");
 		sunxi_codec->spk_config.pa_level = 1;
 	} else {
 		sunxi_codec->spk_config.pa_level = temp_val;
 	}
 
-	SOUND_LOG_DEBUG("digital_vol:%d, lineout_vol:%d, "
+	SND_LOG_DEBUG(HLOG, "digital_vol:%d, lineout_vol:%d, "
 			"mic1gain:%d, mic2gain:%d, "
 			"pa_msleep:%d, pa_level:%d\n",
 			sunxi_codec->digital_vol,
@@ -1820,33 +2502,33 @@ static int sunxi_codec_parse_params(struct device_node *np,
 	/* ADC/DAC DRC/HPF func enable property */
 	ret = of_property_read_u32(np, "adcdrc_cfg", &temp_val);
 	if (ret < 0) {
-		SOUND_LOG_WARN("adcdrc_cfg configs missing or invalid.\n");
+		SND_LOG_WARN(HLOG, "adcdrc_cfg configs missing or invalid.\n");
 	} else {
 		sunxi_codec->hw_config.adcdrc_cfg = temp_val;
 	}
 
 	ret = of_property_read_u32(np, "adchpf_cfg", &temp_val);
 	if (ret < 0) {
-		SOUND_LOG_WARN("adchpf_cfg configs missing or invalid.\n");
+		SND_LOG_WARN(HLOG, "adchpf_cfg configs missing or invalid.\n");
 	} else {
 		sunxi_codec->hw_config.adchpf_cfg = temp_val;
 	}
 
 	ret = of_property_read_u32(np, "dacdrc_cfg", &temp_val);
 	if (ret < 0) {
-		SOUND_LOG_WARN("dacdrc_cfg configs missing or invalid.\n");
+		SND_LOG_WARN(HLOG, "dacdrc_cfg configs missing or invalid.\n");
 	} else {
 		sunxi_codec->hw_config.dacdrc_cfg = temp_val;
 	}
 
 	ret = of_property_read_u32(np, "dachpf_cfg", &temp_val);
 	if (ret < 0) {
-		SOUND_LOG_WARN("dachpf_cfg configs missing or invalid.\n");
+		SND_LOG_WARN(HLOG, "dachpf_cfg configs missing or invalid.\n");
 	} else {
 		sunxi_codec->hw_config.dachpf_cfg = temp_val;
 	}
 
-	SOUND_LOG_DEBUG("adcdrc_cfg:%d, adchpf_cfg:%d, "
+	SND_LOG_DEBUG(HLOG, "adcdrc_cfg:%d, adchpf_cfg:%d, "
 			"dacdrc_cfg:%d, dachpf:%d\n",
 			sunxi_codec->hw_config.adcdrc_cfg,
 			sunxi_codec->hw_config.adchpf_cfg,
@@ -1859,19 +2541,19 @@ static int sunxi_codec_parse_params(struct device_node *np,
 		sunxi_codec->spk_config.used = 1;
 		sunxi_codec->spk_config.spk_gpio = ret;
 		if (!gpio_is_valid(sunxi_codec->spk_config.spk_gpio)) {
-			SOUND_LOG_ERR("gpio-spk is invalid\n");
+			SND_LOG_ERR(HLOG, "gpio-spk is invalid\n");
 			return -EINVAL;
 		} else {
 			ret = devm_gpio_request(&pdev->dev,
 				sunxi_codec->spk_config.spk_gpio, "SPK");
 			if (ret) {
-				SOUND_LOG_ERR("failed to request gpio-spk\n");
+				SND_LOG_ERR(HLOG, "failed to request gpio-spk\n");
 				return -EBUSY;
 			}
 		}
 	} else {
 		sunxi_codec->spk_config.used = 0;
-		SOUND_LOG_ERR("gpio-spk no exist\n");
+		SND_LOG_ERR(HLOG, "gpio-spk no exist\n");
 	}
 
 	return ret;
@@ -1885,8 +2567,10 @@ static int sunxi_internal_codec_probe(struct platform_device *pdev)
 	struct device_node *np = pdev->dev.of_node;
 	int ret;
 
+	SND_LOG_DEBUG(HLOG, "\n");
+
 	if (IS_ERR_OR_NULL(np)) {
-		SOUND_LOG_ERR("pdev->dev.of_node is err.\n");
+		SND_LOG_ERR(HLOG, "pdev->dev.of_node is err.\n");
 		ret = -EFAULT;
 		goto err_node_put;
 	}
@@ -1894,34 +2578,40 @@ static int sunxi_internal_codec_probe(struct platform_device *pdev)
 	sunxi_codec = devm_kzalloc(&pdev->dev,
 				sizeof(struct sunxi_codec_info), GFP_KERNEL);
 	if (!sunxi_codec) {
-		SOUND_LOG_ERR("Can't allocate sunxi codec memory\n");
+		SND_LOG_ERR(HLOG, "Can't allocate sunxi codec memory\n");
 		ret = -ENOMEM;
 		goto err_node_put;
 	}
 	dev_set_drvdata(&pdev->dev, sunxi_codec);
+	sunxi_codec->pdev = pdev;
 	sunxi_codec->dev = &pdev->dev;
 
 	if (sunxi_codec_regulator_init(pdev, sunxi_codec) != 0) {
-		SOUND_LOG_ERR("Failed to init sunxi audio regulator\n");
+		SND_LOG_ERR(HLOG, "Failed to init sunxi audio regulator\n");
 		ret = -EFAULT;
 		goto err_devm_kfree;
 	}
 
 	if (sunxi_codec_clk_init(np, pdev, sunxi_codec) != 0) {
-		SOUND_LOG_ERR("Failed to init sunxi audio clk\n");
+		SND_LOG_ERR(HLOG, "Failed to init sunxi audio clk\n");
 		ret = -EFAULT;
 		goto err_devm_kfree;
 	}
 
-	if (sunxi_codec_parse_params(np, pdev, sunxi_codec) != 0) {
-		SOUND_LOG_WARN("Failed to parse sunxi audio params\n");
+	ret = sunxi_codec_parse_params(np, pdev, sunxi_codec);
+	if (ret != 0) {
+		SND_LOG_WARN(HLOG, "Failed to parse sunxi audio params\n");
+		if (ret == -EPROBE_DEFER) {
+			SND_LOG_WARN(HLOG, "probe get some params failed and retry probe!\n");
+			goto err_devm_kfree;
+		}
 	}
 
 	/* codec reg_base */
 	/* get the true codec addr form np0 to avoid the build warning */
 	ret = of_address_to_resource(np, 0, &res);
 	if (ret) {
-		SOUND_LOG_ERR("Failed to get sunxi resource\n");
+		SND_LOG_ERR(HLOG, "Failed to get sunxi resource\n");
 		return -EINVAL;
 		goto err_moduleclk_disable;
 	}
@@ -1929,7 +2619,7 @@ static int sunxi_internal_codec_probe(struct platform_device *pdev)
 	memregion = devm_request_mem_region(&pdev->dev, res.start,
 				resource_size(&res), "sunxi-internal-codec");
 	if (!memregion) {
-		SOUND_LOG_ERR("sunxi memory region already claimed\n");
+		SND_LOG_ERR(HLOG, "sunxi memory region already claimed\n");
 		ret = -EBUSY;
 		goto err_moduleclk_disable;
 	}
@@ -1937,7 +2627,7 @@ static int sunxi_internal_codec_probe(struct platform_device *pdev)
 	sunxi_codec->digital_base = devm_ioremap(&pdev->dev, res.start,
 						 resource_size(&res));
 	if (!sunxi_codec->digital_base) {
-		SOUND_LOG_ERR("sunxi digital_base ioremap failed\n");
+		SND_LOG_ERR(HLOG, "sunxi digital_base ioremap failed\n");
 		ret = -EBUSY;
 		goto err_moduleclk_disable;
 	}
@@ -1946,7 +2636,7 @@ static int sunxi_internal_codec_probe(struct platform_device *pdev)
 				sunxi_codec->digital_base,
 				&sunxi_codec_regmap_config);
 	if (IS_ERR_OR_NULL(sunxi_codec->regmap)) {
-		SOUND_LOG_ERR("regmap init failed\n");
+		SND_LOG_ERR(HLOG, "regmap init failed\n");
 		ret = PTR_ERR(sunxi_codec->regmap);
 		goto err_moduleclk_disable;
 	}
@@ -1957,17 +2647,17 @@ static int sunxi_internal_codec_probe(struct platform_device *pdev)
 					      sunxi_codec_dai,
 					      ARRAY_SIZE(sunxi_codec_dai));
 	if (ret < 0) {
-		SOUND_LOG_ERR("register codec failed\n");
+		SND_LOG_ERR(HLOG, "register codec failed\n");
 		goto err_moduleclk_disable;
 	}
 
 	ret  = sysfs_create_group(&pdev->dev.kobj, &audio_debug_attr_group);
 	if (ret) {
-		SOUND_LOG_ERR("failed to create attr group\n");
+		SND_LOG_ERR(HLOG, "failed to create attr group\n");
 		goto err_moduleclk_disable;
 	}
 
-	SOUND_LOG_INFO("audiocodec probe finished.\n");
+	SND_LOG_INFO(HLOG, "audiocodec probe finished.\n");
 
 	return 0;
 
@@ -1989,6 +2679,8 @@ static int  __exit sunxi_internal_codec_remove(struct platform_device *pdev)
 {
 	struct sunxi_codec_info *sunxi_codec = dev_get_drvdata(&pdev->dev);
 	struct codec_spk_config *spk_cfg = &(sunxi_codec->spk_config);
+
+	SND_LOG_DEBUG(HLOG, "\n");
 
 	if (spk_cfg->used) {
 		devm_gpio_free(&pdev->dev,
@@ -2026,7 +2718,7 @@ static int  __exit sunxi_internal_codec_remove(struct platform_device *pdev)
 	devm_kfree(&pdev->dev, sunxi_codec);
 	platform_set_drvdata(pdev, NULL);
 
-	SOUND_LOG_INFO("audiocodec remove finished.\n");
+	SND_LOG_INFO(HLOG, "audiocodec remove finished.\n");
 
 	return 0;
 }
@@ -2045,7 +2737,18 @@ static struct platform_driver sunxi_internal_codec_driver = {
 	.probe = sunxi_internal_codec_probe,
 	.remove = __exit_p(sunxi_internal_codec_remove),
 };
-module_platform_driver(sunxi_internal_codec_driver);
+
+static int __init sunxi_internal_codec_driver_init(void)
+{
+	return platform_driver_register(&sunxi_internal_codec_driver);
+}
+late_initcall(sunxi_internal_codec_driver_init);
+
+static void __exit sunxi_internal_codec_driver_exit(void)
+{
+	platform_driver_unregister(&sunxi_internal_codec_driver);
+}
+module_exit(sunxi_internal_codec_driver_exit);
 
 MODULE_DESCRIPTION("SUNXI Codec ASoC driver");
 MODULE_AUTHOR("luguofang <luguofang@allwinnertech.com>");

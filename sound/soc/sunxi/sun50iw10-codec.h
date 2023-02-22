@@ -99,6 +99,8 @@
 #define SUNXI_ADC_DRC_RPFLRT	0x228
 #define SUNXI_ADC_DRC_LRMSHAT	0x22C
 #define SUNXI_ADC_DRC_LRMSLAT	0x230
+#define SUNXI_ADC_DRC_RRMSHAT	0x234
+#define SUNXI_ADC_DRC_RRMSLAT	0x238
 #define SUNXI_ADC_DRC_HCT	0x23C
 #define SUNXI_ADC_DRC_LCT	0x240
 #define SUNXI_ADC_DRC_HKC	0x244
@@ -412,7 +414,51 @@ struct codec_dap {
 	int hpf_enable;
 };
 
+enum JACKDETECTWAY {
+	JACK_DETECT_LOW = 0,
+	JACK_DETECT_HIGH,
+};
+
+enum SUNXI_JACK_IRQ_TIME {
+	JACK_IRQ_NORMAL	= 0,
+	JACK_IRQ_SCAN,
+};
+
+enum SUNXI_JACK_IRQ_STA {
+	JACK_IRQ_NULL	= -1,
+	JACK_IRQ_OUT	= 0,
+	JACK_IRQ_IN,
+	JACK_IRQ_MIC,
+};
+
+/* jack -> codec */
+struct sunxi_jack_codec_priv {
+	struct regmap *regmap;
+	unsigned int hpmic_adc_swap;
+
+	bool det_level;
+	unsigned int det_threshold;
+	unsigned int det_debouce_time;
+
+	enum SUNXI_JACK_IRQ_STA irq_sta;
+	enum SUNXI_JACK_IRQ_TIME irq_time;
+};
+
+/* jack -> extcon */
+struct sunxi_jack_extcon_priv {
+	struct regmap *regmap;
+	unsigned int hpmic_adc_swap;
+
+	bool det_level;
+	unsigned int det_threshold;
+	unsigned int det_debouce_time;
+
+	enum SUNXI_JACK_IRQ_STA irq_sta;
+	struct timespec64 tv_headset_plugin;
+};
+
 struct sunxi_codec_info {
+	struct platform_device *pdev;
 	struct device *dev;
 	struct regmap *regmap;
 	void __iomem *digital_base;
@@ -443,6 +489,9 @@ struct sunxi_codec_info {
 
 	struct codec_spk_config spk_config;
 	struct codec_hw_config hw_config;
+
+	struct sunxi_jack_codec_priv jack_codec_priv;
+	struct sunxi_jack_extcon_priv jack_extcon_priv;
 };
 
 #endif /* __SUN50IW10_CODEC_H */

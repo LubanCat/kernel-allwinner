@@ -6,6 +6,9 @@ config SND_SUNXI_SOC
 	depends on ARCH_SUNXI
 	tristate
 
+config SND_SUNXI_JACK
+	tristate
+
 # Dummy CPU DAI module
 config SND_SUNXI_SOC_CPUDAI
 	depends on ARCH_SUNXI
@@ -140,6 +143,27 @@ config SND_SUNXI_SOC_SUN20IW1_CODEC
 	Select Y or M to add support for the Codec embedded in the Allwinner
 	SUN20IW1 and affiliated SoCs.
 
+choice
+	prompt "jack detection method"
+	default SND_SUNXI_JACK_NONE
+	depends on SND_SUNXI_SOC_CPUDAI
+	help
+	  Select the jack det method of audiocodec
+
+config SND_SUNXI_JACK_NONE
+	tristate "none"
+	select SND_SUNXI_JACK
+
+config SND_SUNXI_JACK_CODEC
+	tristate "internal codec"
+	select SND_SUNXI_JACK
+
+config SND_SUNXI_JACK_EXTCON
+	tristate "extcon"
+	select SND_SUNXI_JACK
+
+endchoice
+
 #SUNXI MACHINE Select
 config SND_SUNXI_SOC_SIMPLE_CARD
 	tristate "Allwinner Audio Simple Card"
@@ -169,13 +193,6 @@ config SND_SUNXI_SOC_DAUDIO_ASRC
 	Select Y or M to add support for the ASRC Func of the
 	I2S/PCM/TDM Module in the Allwinner SoCs.
 
-# SUNXI HDMIAUDIO Select
-config SND_SUNXI_SOC_SUNXI_HDMIAUDIO
-	tristate "Allwinner HDMI Audio Support"
-	depends on SND_SUNXI_SOC_DAUDIO
-    help
-	Select Y or M to add support for the HDMI Audio Module in the Allwinner
-	SoCs.
 
 # SUNXI SPDIF Select
 config SND_SUNXI_SOC_SPDIF

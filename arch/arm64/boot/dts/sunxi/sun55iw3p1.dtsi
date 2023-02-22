@@ -50,6 +50,7 @@
 		b-pwm3 = &b_pwm3;
 		s-pwm0 = &s_pwm0;
 		s-pwm1 = &s_pwm1;
+		pcie = &pcie;
 		twi0 = &twi0;
 		twi1 = &twi1;
 		twi2 = &twi2;
@@ -199,8 +200,15 @@
 		#interrupt-cells = <3>;
 		#address-cells = <0>;
 		interrupt-controller;
+		ranges;
 		reg = <0x0 0x03400000 0 0x10000>, /* GIC Dist */
 		      <0x0 0x03460000 0 0xFF004>; /* GIC Re */
+		its: interrupt-controller@3440000 {
+			compatible = "arm,gic-v3-its";
+			reg = <0x0 0x03440000 0x0 0x20000>;
+			msi-controller;
+			#msi-cells = <1>;
+		};
 	};
 
 	timer_arch {
@@ -653,6 +661,46 @@
 				ss-coefficient = <36>;
 				ff-coefficient = <291>;
 			};*/
+		};
+
+		pcie: pcie@4800000 {
+			#address-cells = <3>;
+			#size-cells = <2>;
+			compatible = "allwinner,sunxi-pcie-v100";
+			bus-range = <0x0 0xff>;
+			reg = <0 0x04800000 0 0x480000>,
+			      <0 0x04f00000 0 0x88>,
+			      <0 0x02001a84 0 0x30>;
+			reg-names = "dbi", "pcie-phy", "clk_add";
+			device_type = "pci";
+			ranges = <0x00000800 0 0x20000000 0x0 0x20000000 0 0x01000000
+				  0x81000000 0 0x21000000 0x0 0x21000000 0 0x01000000
+				  0x82000000 0 0x22000000 0x0 0x22000000 0 0x07000000>;
+			num-lanes = <1>;
+			interrupts = <GIC_SPI 107 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 106 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 98  IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 99  IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 100 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 101 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 102 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 103 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 104 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 105 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "msi", "sii", "edma-w0", "edma-w1", "edma-w2", "edma-w3",
+					  "edma-r0", "edma-r1", "edma-r2", "edma-r3";
+			#interrupt-cells = <1>;
+			num-edma = <4>;
+			pcie_speed_gen = <1>;
+			num-ib-windows = <8>;
+			num-ob-windows = <8>;
+			clocks = <&ccu CLK_USB3_REF >, <&ccu CLK_PLL_PERI0_200M>, <&ccu CLK_PCIE_AUX>;
+			clock-names = "pclk_ref", "pclk_per", "pclk_aux";
+			resets = <&ccu RST_BUS_PCIE_USB3>;
+			reset-names = "pclk_rst";
+			busno = <0>;
+			/* msi-map = <0x0 &its 0x0 0x1000>; Do not use ITS: Need to modify the ITS driver */
+			status = "disabled";
 		};
 
 		s_cir0: s_cir0@2005000 {
@@ -1299,6 +1347,24 @@
 			hci_ctrl_no = <0>;
 			status = "disabled";
 		};
+		usbc2:usbc2@0 {
+			compatible = "allwinner,sun55i-a523-dwc3";
+			status = "disabled";
+		};
+
+		xhci2: xhci2-controller@4D00000 {
+			compatible = "snps,dwc3";
+			reg = <0x0 0x04D00000 0x0 0x1007FF>;
+			interrupts = <GIC_SPI 35 IRQ_TYPE_LEVEL_HIGH>;
+			dr_mode = "host"; // dr_mode option：host,peripheral,otg
+			//clocks = <&ccu CLK_USB3>, <&ccu CLK_USB3_REF>, <&ccu CLK_USB2_REF>, <&ccu CLK_USB3_SUSPEND>;
+			//clock-names = "bus_clk", "ref_clk3", "ref_clk2", "suspend";
+			//resets = <&ccu RST_USB_3>, <&ccu RST_BUS_PCIE_USB3>;
+			//reset-names = "hci", "phy";
+			snps,dis_u3_susphy_quirk;
+			snps,dis_u2_susphy_quirk;
+			status = "disabled";
+		};
 
 		hwspinlock: hwspinlock@3005000 {
 			compatible = "allwinner,sunxi-hwspinlock";
@@ -1321,6 +1387,15 @@
 			status = "disabled";
 		};
 
+		/*
+		 * Some bitfile doesn't have riscv part.
+		 * When use such bitfile, remember to delete
+		 * riscv reg and irq in msgbox dts node,
+		 * otherwise may cause Linux stuck.
+		 * In the same time, adjust sun55iw3 hwdata's
+		 * processors_max to 3, and mbox_num_chans to 8
+		 * in msgbox driver.
+		 */
 		msgbox: msgbox@3003000 {
 			compatible = "allwinner,sun55iw3-msgbox";
 			#mbox-cells = <1>;
@@ -1339,17 +1414,17 @@
 		};
 
 		dsp0_rproc: dsp0_rproc@0 {
-			compatible = "allwinner,sun55iw3p1-dsp-rproc";
+			compatible = "allwinner,hifi4-rproc";
 			clock-frequency = <600000000>;
 			clocks = <&ccu CLK_PLL_PERI0_2X>, <&ccu CLK_DSP>, <&dsp_ccu CLK_BUS_DSP_CFG>, <&r_ccu CLK_R_AHB>;
-			clock-names = "pll", "mod", "bus", "ahbs";
+			clock-names = "pll", "mod", "cfg", "ahbs";
 			resets = <&dsp_ccu RST_BUS_DSP>, <&dsp_ccu RST_BUS_DSP_CFG>, <&dsp_ccu RST_BUS_DSP_DBG>;
-			reset-names = "rst", "cfg", "dbg";
+			reset-names = "mod-rst", "cfg-rst", "dbg-rst";
 			reg = <0x0 0x07010364 0x0 0x04>,
 				<0x0 0x07100000 0x0 0x40>;
-			reg-names = "sram-remap", "dsp-cfg";
-			mboxes = <&msgbox 4>, <&msgbox 5>;
-			mbox-names = "arm-mbox-tx", "arm-mbox-rx";
+			reg-names = "sram-for-cpux", "hifi4-cfg";
+			mboxes = <&msgbox 4>;
+			mbox-names = "arm-kick";
 			memory-region = <&dsp0ddr_reserved>, <&vdev0buffer>, <&vdev0vring0>, <&vdev0vring1>,
 					<&dsp0iram_reserved>, <&dsp0dram0_reserved>, <&dsp0dram1_reserved>;
 			memory-mappings =
@@ -1377,21 +1452,6 @@
 				< 0xC0000000	0x40000000	0x40000000 >;
 			id = <0>;
 			status = "disabled";
-			/* driver config in dts for dsp0 */
-			dsp0_system_resources: dsp_system_resources@0 {
-				compatible = "allwinner,dsp-rproc-srm-core";
-				status = "disabled";
-
-				d_uart1: d_uart@0 {
-					compatible = "allwinner,dsp-rproc-srm-dev";
-					status = "disabled";
-				};
-
-				d_gpio_interrupt: d_gpio_interrupt@0 {
-					compatible = "allwinner,dsp-rproc-srm-dev";
-					status = "disabled";
-				};
-			};
 		};
 
 		e906_rproc: e906_rproc@0 {

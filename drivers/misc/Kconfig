@@ -520,5 +520,6 @@ source "drivers/misc/sunxi-addr/Kconfig"
 source "drivers/misc/sunxi-bootevent/Kconfig"
 source "drivers/misc/sunxi-gorilla/Kconfig"
 source "drivers/misc/sunxi-tvutils/Kconfig"
+source "drivers/misc/gpio-motor/Kconfig"
 
 endmenu

@@ -71,6 +71,13 @@ config RPMSG_VIRTIO
 	select RPMSG
 	select VIRTIO
 
+config RPMSG_HEARTBEAT
+	tristate "Allwinnertech RPMSG hearbeat driver"
+	default n
+	select RPMSG
+	help
+	  Say y here to enable support for the rpmsg hearbeat.
+
 config RPMSG_SUNXI_TTY
 	tristate "Allwinner RPMsg tty driver"
 	select RPMSG
@@ -88,5 +95,14 @@ config RPMSG_SUNXI_CLIENT_SAMPLE
 	help
 	  Say y here to enable support for the RPMsg client sample driver to
 	  communicate with remote processors on allwinner platforms.
+
+config RPMSG_CTRL
+	tristate "sunxi rpmsg ctrl driver"
+	default n
+	select RPMSG
+	help
+	  Say Y here to export rpmsg ctrl device files, usually found in /dev.
+	  They make it possible for user-space programs to create rpmsg
+	  endpoints device, it can be found in /dev/rpmsg%d.
 
 endmenu

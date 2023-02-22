@@ -11,6 +11,7 @@
 #include "disp_al.h"
 #include "de_hal.h"
 
+void pq_get_enhance(struct disp_csc_config *conig);
 #if defined(CONFIG_ARCH_SUN8IW12)
 #define DISP2_TCON_TV_SYNC_POL_ISSUE
 #endif /*endif CONFIG_ARCH_SUN8IW12P1 */
@@ -508,26 +509,7 @@ int disp_al_manager_apply(unsigned int disp, struct disp_manager_data *data)
 
 
 	printk("%s ouput_type:%d\n", __func__, al_priv.output_type[al_priv.tcon_id[disp]]);
-	if (al_priv.output_type[al_priv.tcon_id[disp]] ==
-	    (u32) DISP_OUTPUT_TYPE_HDMI) {
 
-#ifdef BYPASS_TCON_CEU
-		tcon1_hdmi_color_remap(al_priv.tcon_id[disp], 0,
-					       data->config.cs);
-
-#else
-		/*
-		 * If yuv output(cs != 0), remap yuv plane to (v y u) sequency
-		 * else disable color remap function
-		 */
-		if (data->config.cs != 0)
-			tcon1_hdmi_color_remap(al_priv.tcon_id[disp], 1,
-					       data->config.cs);
-		else
-			tcon1_hdmi_color_remap(al_priv.tcon_id[disp], 0,
-					       data->config.cs);
-#endif
-	}
 	de_update_clk_rate(data->config.de_freq);
 
 	return de_al_mgr_apply(disp, data);
@@ -1088,93 +1070,10 @@ int disp_al_lcd_get_start_delay(u32 screen_id, struct disp_panel_para *panel)
 				    al_priv.tcon_type[screen_id]);
 }
 
-/* hdmi */
-int disp_al_hdmi_enable(u32 screen_id)
-{
-	tcon1_hdmi_clk_enable(screen_id, 1);
-
-	tcon1_open(screen_id);
-	return 0;
-}
-
-int disp_al_hdmi_disable(u32 screen_id)
-{
-	al_priv.output_type[screen_id] = (u32) DISP_OUTPUT_TYPE_NONE;
-
-	tcon1_close(screen_id);
-	tcon_exit(screen_id);
-	tcon1_hdmi_clk_enable(screen_id, 0);
-
-	return 0;
-}
-
-int disp_al_hdmi_cfg(u32 screen_id, struct disp_video_timings *video_info)
-{
-	al_priv.output_type[screen_id] = (u32) DISP_OUTPUT_TYPE_HDMI;
-	al_priv.output_mode[screen_id] = (u32) video_info->vic;
-	al_priv.output_fps[screen_id] =
-	    video_info->pixel_clk / video_info->hor_total_time /
-	    video_info->ver_total_time * (video_info->b_interlace +
-					  1) / (video_info->trd_mode + 1);
-	al_priv.tcon_type[screen_id] = 1;
-
-	de_update_device_fps(al_priv.de_id[screen_id],
-			     al_priv.output_fps[screen_id]);
-
-	tcon_init(screen_id);
-	tcon1_set_timming(screen_id, video_info);
-#if defined(DISP2_TCON_TV_SYNC_POL_ISSUE)
-	tcon_set_sync_pol(screen_id, !video_info->ver_sync_polarity,
-			  !video_info->hor_sync_polarity);
-#endif /*endif DISP2_TCON_TV_SYNC_POL_ISSUE */
-
-#ifdef TCON_POL_CORRECT
-	tcon1_cfg_correct(screen_id, video_info);
-#endif
-
-	printk("%s\n", __func__);
-#ifdef BYPASS_TCON_CEU
-	tcon1_hdmi_color_remap(screen_id, 0,
-		       al_priv.output_cs[screen_id]);
-#else
-	/*
-	 * If yuv output(cs != 0), remap yuv plane to (v y u) sequency
-	 * else disable color remap function
-	 */
-	if (al_priv.output_cs[screen_id] != 0)
-		tcon1_hdmi_color_remap(screen_id, 1,
-				       al_priv.output_cs[screen_id]);
-	else
-		tcon1_hdmi_color_remap(screen_id, 0,
-				       al_priv.output_cs[screen_id]);
-#endif
-	tcon1_src_select(screen_id, LCD_SRC_DE, al_priv.de_id[screen_id]);
-
-	return 0;
-}
-
-int disp_al_hdmi_irq_enable(u32 screen_id)
-{
-	tcon_irq_enable(screen_id, LCD_IRQ_TCON1_VBLK);
-
-	return 0;
-}
-
-int disp_al_hdmi_irq_disable(u32 screen_id)
-{
-	tcon_irq_disable(screen_id, LCD_IRQ_TCON1_VBLK);
-
-	return 0;
-}
 #if (defined CONFIG_ARCH_SUN8IW16) \
 	|| (defined CONFIG_ARCH_SUN8IW20) \
 	|| (defined CONFIG_ARCH_SUN20IW1)
-int disp_al_hdmi_pad_sel(u32 screen_id, u32 pad)
-{
-	tcon_pan_sel(screen_id, pad);
 
-	return 0;
-}
 #endif
 /* tv */
 int disp_al_tv_enable(u32 screen_id)
@@ -1703,6 +1602,49 @@ int disp_al_vdpo_disable(u32 screen_id)
 void disp_al_show_builtin_patten(u32 hwdev_index, u32 patten)
 {
 	tcon_show_builtin_patten(hwdev_index, patten);
+}
+
+unsigned long de_get_reg_base(u32 sel, u32 *off, int need_update)
+{
+	u32 flag = *off & PQ_REG_MASK;
+	unsigned long reg_base = 0x0;
+
+	switch (flag) {
+	case PEAK_OFST:
+		reg_base = de_peak_get_reg_base(sel);
+		if (reg_base == 0) {
+			pr_err("Get PEAK reg base err!\n");
+			return 0;
+		}
+		if (need_update) {
+			de_peak_set_pq_dirty(sel);
+		}
+		*off = *off - PEAK_OFST;
+		break;
+	case LTI_OFST:
+		reg_base = de_lti_get_reg_base(sel, 0, need_update);
+		if (reg_base == 0) {
+			pr_err("Get PEAK reg base err!\n");
+			return 0;
+		}
+		*off = *off - LTI_OFST;
+		break;
+	case FCE_OFST:
+		break;
+	case ASE_OFST:
+		break;
+	case FCC_OFST:
+		break;
+	default:
+		break;
+	}
+
+	return reg_base;
+}
+
+unsigned long disp_al_get_reg_base(u32 sel, u32 *off, int updata)
+{
+	return de_get_reg_base(sel, off, updata);
 }
 
 void disp_al_update_de_clk_rate(u32 rate)

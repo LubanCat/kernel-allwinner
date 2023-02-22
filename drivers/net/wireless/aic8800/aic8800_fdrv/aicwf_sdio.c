@@ -46,7 +46,7 @@ int aicwf_sdio_writeb(struct aic_sdio_dev *sdiodev, uint regaddr, u8 val)
 	return ret;
 }
 
-int aicwf_sdio_flow_ctrl(struct aic_sdio_dev *sdiodev)
+int aicwf_sdio_flow_ctrl_msg(struct aic_sdio_dev *sdiodev)
 {
 	int ret = -1;
 	u8 fc_reg = 0;
@@ -70,9 +70,42 @@ int aicwf_sdio_flow_ctrl(struct aic_sdio_dev *sdiodev)
 			if (count < 30)
 				udelay(200);
 			else if (count < 40)
-				mdelay(1);
+				msleep(2);
 			else
-				mdelay(10);
+				msleep(10);
+		}
+	}
+
+	return ret;
+}
+
+int aicwf_sdio_flow_ctrl(struct aic_sdio_dev *sdiodev)
+{
+	int ret = -1;
+	u8 fc_reg = 0;
+	u32 count = 0;
+
+	while (true) {
+		ret = aicwf_sdio_readb(sdiodev, SDIOWIFI_FLOW_CTRL_REG, &fc_reg);
+		if (ret) {
+			return -1;
+		}
+
+		if ((fc_reg & SDIOWIFI_FLOWCTRL_MASK_REG) > DATA_FLOW_CTRL_THRESH) {
+			ret = fc_reg & SDIOWIFI_FLOWCTRL_MASK_REG;
+			return ret;
+		} else {
+			if (count >= FLOW_CTRL_RETRY_COUNT) {
+				ret = -fc_reg;
+				break;
+			}
+			count++;
+			if (count < 30)
+				udelay(200);
+			else if (count < 40)
+				msleep(2);
+			else
+				msleep(10);
 		}
 	}
 
@@ -327,7 +360,8 @@ static int aicwf_sdio_resume(struct device *dev)
 }
 
 static const struct sdio_device_id aicwf_sdmmc_ids[] = {
-	{SDIO_DEVICE_CLASS(SDIO_CLASS_WLAN)},
+	{SDIO_DEVICE(0x5449, 0x0145)}, // 8800d in nomal mode
+	{SDIO_DEVICE(0xc8a1, 0xc08d)}, // 8800dc in nomal mode
 	{ },
 };
 
@@ -621,10 +655,10 @@ static int aicwf_sdio_tx_msg(struct aic_sdio_dev *sdiodev)
 	} else
 		len = payload_len;
 
-	buffer_cnt = aicwf_sdio_flow_ctrl(sdiodev);
+	buffer_cnt = aicwf_sdio_flow_ctrl_msg(sdiodev);
 	while ((buffer_cnt <= 0 || (buffer_cnt > 0 && len > (buffer_cnt * BUFFER_SIZE))) && retry < 10) {
 		retry++;
-		buffer_cnt = aicwf_sdio_flow_ctrl(sdiodev);
+		buffer_cnt = aicwf_sdio_flow_ctrl_msg(sdiodev);
 		printk("buffer_cnt = %d\n", buffer_cnt);
 	}
 
@@ -724,7 +758,11 @@ static int aicwf_sdio_bus_txdata(struct device *dev, struct sk_buff *pkt)
 	prio = (pkt->priority & 0x7);
 	spin_lock_bh(&sdiodev->tx_priv->txqlock);
 	if (!aicwf_frame_enq(sdiodev->dev, &sdiodev->tx_priv->txq, pkt, prio)) {
-		aicwf_dev_skb_free(pkt);
+		struct rwnx_txhdr *txhdr = (struct rwnx_txhdr *)pkt->data;
+		int headroom = txhdr->sw_hdr->headroom;
+		kmem_cache_free(txhdr->sw_hdr->rwnx_vif->rwnx_hw->sw_txhdr_cache, txhdr->sw_hdr);
+		skb_pull(pkt, headroom);
+		consume_skb(pkt);
 		spin_unlock_bh(&sdiodev->tx_priv->txqlock);
 		return -ENOSR;
 	} else {
@@ -739,7 +777,8 @@ static int aicwf_sdio_bus_txdata(struct device *dev, struct sk_buff *pkt)
 
 	atomic_inc(&sdiodev->tx_priv->tx_pktcnt);
 	spin_unlock_bh(&sdiodev->tx_priv->txqlock);
-	complete(&bus_if->bustx_trgg);
+	if (atomic_read(&sdiodev->tx_priv->tx_pktcnt) == 1)
+		complete(&bus_if->bustx_trgg);
 
 	return ret;
 }
@@ -983,9 +1022,11 @@ int sdio_bustx_thread(void *data)
 				continue;
 
 			rwnx_wakeup_lock(sdiodev->rwnx_hw->ws_tx);
-			if ((int)(atomic_read(&sdiodev->tx_priv->tx_pktcnt) > 0) || (sdiodev->tx_priv->cmd_txstate == true))
+			while ((int)(atomic_read(&sdiodev->tx_priv->tx_pktcnt) > 0) || (sdiodev->tx_priv->cmd_txstate == true)) {
 				aicwf_sdio_tx_process(sdiodev);
-
+				if (sdiodev->bus_if->state == BUS_DOWN_ST)
+					break;
+			}
 			rwnx_wakeup_unlock(sdiodev->rwnx_hw->ws_tx);
 		}
 	}
@@ -1091,6 +1132,7 @@ void aicwf_sdio_hal_irqhandler(struct sdio_func *func)
 	u8 byte_len = 0;
 	struct sk_buff *pkt = NULL;
 	int ret;
+	int retry = 10;
 
 	if (!bus_if || bus_if->state == BUS_DOWN_ST) {
 		sdio_err("bus err\n");
@@ -1101,6 +1143,8 @@ void aicwf_sdio_hal_irqhandler(struct sdio_func *func)
 	while (ret || (intstatus & SDIO_OTHER_INTERRUPT)) {
 		sdio_err("ret=%d, intstatus=%x\r\n", ret, intstatus);
 		ret = aicwf_sdio_readb(sdiodev, SDIOWIFI_BLOCK_CNT_REG, &intstatus);
+		if (retry-- <= 0)
+			break;
 	}
 	sdiodev->rx_priv->data_len = intstatus * SDIOWIFI_FUNC_BLOCKSIZE;
 

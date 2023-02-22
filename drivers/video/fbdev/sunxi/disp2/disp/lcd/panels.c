@@ -130,6 +130,9 @@ struct __lcd_panel *panel_array[] = {
 #ifdef CONFIG_LCD_SUPPORT_NT35510_MIPI
 	&nt35510_panel,
 #endif
+#ifdef CONFIG_LCD_SUPPORT_B080UAN01_MIPI1200X1920
+	&b080uan01_panel,
+#endif
 	&super_lcd_panel,
 	NULL,
 };

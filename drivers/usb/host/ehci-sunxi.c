@@ -349,20 +349,10 @@ static ssize_t show_phy_range(struct device *dev,
 	struct sunxi_hci_hcd *sunxi_ehci = NULL;
 
 	sunxi_ehci = dev->platform_data;
-#if defined(CONFIG_ARCH_SUN8IW20)
-	printk("addr:0x%x, len:0x%x, value:0x%x\n", 0x60, 0x1,
-			usb_new_phyx_tp_read(sunxi_ehci, 0x60, 0x1));
-	printk("addr:0x%x, len:0x%x, value:0x%x\n", 0x30, 0x3,
-			usb_new_phyx_tp_read(sunxi_ehci, 0x30, 0x3));
-	printk("addr:0x%x, len:0x%x, value:0x%x\n", 0x36, 0x3,
-			usb_new_phyx_tp_read(sunxi_ehci, 0x36, 0x3));
-	printk("addr:0x%x, len:0x%x, value:0x%x\n", 0x61, 0x3,
-			usb_new_phyx_tp_read(sunxi_ehci, 0x61, 0x3));
-	printk("addr:0x%x, len:0x%x, value:0x%x\n", 0x64, 0x2,
-			usb_new_phyx_tp_read(sunxi_ehci, 0x64, 0x2));
-	printk("addr:0x%x, len:0x%x, value:0x%x\n", 0x44, 0x4,
-			usb_new_phyx_tp_read(sunxi_ehci, 0x44, 0x4));
-
+#if defined(CONFIG_ARCH_SUN8IW20) || defined(CONFIG_ARCH_SUN20IW1)
+	DMSG_INFO("PHY's rate and range:0x0~0x1fff\n");
+	return sprintf(buf, "rate:0x%x\n",
+		usb_new_phyx_read(sunxi_ehci));
 	return 0;
 #elif defined(CONFIG_ARCH_SUN8IW17) | defined(CONFIG_ARCH_SUN8IW11)
 	DMSG_INFO("PHY's rate and range:0x0~0x1f\n");
@@ -381,79 +371,25 @@ static ssize_t ehci_phy_range(struct device *dev, struct device_attribute *attr,
 	struct sunxi_hci_hcd *sunxi_ehci = NULL;
 	int err;
 
-#if defined(CONFIG_ARCH_SUN8IW20)
-	char data[20];
-	char *str = NULL;
-	char *token = NULL;
-	int mod_type, common_data, trancevie_data, preemphasis_data, resistance_data;
+#if defined(CONFIG_ARCH_SUN8IW20) || defined(CONFIG_ARCH_SUN20IW1)
+	int val = 0;
 
 	sunxi_ehci = dev->platform_data;
 
-	snprintf(data, sizeof(data), "%s", buf);
-	printk("data = %s\n", data);
-
-	str = data;
-	token = strsep(&str, " ");
-
-	err = kstrtoint(token, 10, &mod_type);
+	err = kstrtoint(buf, 16, &val);
 	if (err != 0)
 		return -EINVAL;
 
-	err = kstrtoint(strsep(&str, " "), 16, &common_data);
-	if (err != 0)
-		return -EINVAL;
-
-	err = kstrtoint(strsep(&str, " "), 16, &trancevie_data);
-	if (err != 0)
-		return -EINVAL;
-
-	err = kstrtoint(strsep(&str, " "), 16, &preemphasis_data);
-	if (err != 0)
-		return -EINVAL;
-
-	err = kstrtoint(strsep(&str, " "), 16, &resistance_data);
-	if (err != 0)
-		return -EINVAL;
-
-	if (mod_type == 1) {
-		printk("iref mod\n");
-		/* iref mod */
-		usb_new_phyx_tp_write(sunxi_ehci, 0x60, 0x1, 0x1);
-
-		/* iref common data */
-		usb_new_phyx_tp_write(sunxi_ehci, 0x30, common_data, 0x3);
-		printk("write to common data: 0x%x\n", common_data);
-
-		/* iref tranceive data */
-		usb_new_phyx_tp_write(sunxi_ehci, 0x61, trancevie_data, 0x3);
-		printk("write to trancevie data: 0x%x\n", trancevie_data);
-
-	} else if (mod_type == 0) {
-		printk("verf mod\n");
-		/* verf mod */
-		usb_new_phyx_tp_write(sunxi_ehci, 0x60, 0x0, 0x1);
-
-		/* verf common data */
-		usb_new_phyx_tp_write(sunxi_ehci, 0x36, common_data, 0x3);
-		printk("write to common data: 0x%x\n", common_data);
-
-		printk("verf mod no need to control trancevie data!\n");
+	DMSG_INFO("adjust PHY's rate and range:0x0~0x1fff\n");
+	if ((val >= 0x0) && (val <= 0x1fff)) {
+		usb_new_phyx_write(sunxi_ehci, val);
+	} else {
+		DMSG_PANIC("adjust PHY's paraments 0x%x is fail! value:0x0~0x3ff\n", val);
+		return count;
 	}
 
-	usb_new_phyx_tp_write(sunxi_ehci, 0x64, preemphasis_data, 0x2);
-	printk("write to preemphasis data: 0x%x", preemphasis_data);
-
-	usb_new_phyx_tp_write(sunxi_ehci, 0x43, 0x0, 0x1);
-
-	usb_new_phyx_tp_write(sunxi_ehci, 0x41, 0x0, 0x1);
-
-	usb_new_phyx_tp_write(sunxi_ehci, 0x40, 0x0, 0x1);
-
-	usb_new_phyx_tp_write(sunxi_ehci, 0x44, resistance_data, 0x4);
-	printk("write to resistance data: 0x%x\n", resistance_data);
-
-	usb_new_phyx_tp_write(sunxi_ehci, 0x43, 0x1, 0x1);
-
+	DMSG_INFO("adjust succeed:,PHY's paraments :0x%x, no:%d\n",
+		usb_new_phyx_read(sunxi_ehci), sunxi_ehci->usbc_no);
 #elif defined(CONFIG_ARCH_SUN8IW17) || defined(CONFIG_ARCH_SUN8IW11)
 	int val = 0;
 
@@ -942,6 +878,10 @@ static int sunxi_ehci_hcd_remove(struct platform_device *pdev)
 			    + SUNXI_HCI_PHY_CTRL);
 	}
 #endif
+
+	if (sunxi_ehci->wakeup_source_flag && sunxi_ehci->wakeup_suspend) {
+		dev_pm_clear_wake_irq(&pdev->dev);
+	}
 
 	if (sunxi_ehci->usbc_no == HCI0_USBC_NO)
 		unregister_pm_notifier(&sunxi_ehci_pm_nb);

@@ -418,6 +418,29 @@ err_out:
 	return ret;
 }
 
+static int rpbuf_buf_dev_ioctl_set_sync_buf(struct rpbuf_buf_dev *buf_dev,
+					   void __user *argp)
+{
+	struct device *dev = &buf_dev->dev;
+	uint32_t __user *sync_user = argp;
+	uint32_t is_sync;
+	int ret = 0;
+
+	if (copy_from_user(&is_sync, sync_user, sizeof(uint32_t))) {
+		dev_err(dev, "copy_from_user uint32_t failed\n");
+		ret = -EIO;
+		goto err_out;
+	}
+
+	if (is_sync)
+		ret = rpbuf_buffer_set_sync(buf_dev->buffer, true);
+	else
+		ret = rpbuf_buffer_set_sync(buf_dev->buffer, false);
+
+err_out:
+	return ret;
+}
+
 static long rpbuf_buf_dev_ioctl(struct file *file, unsigned int cmd,
 				void __user *argp)
 {
@@ -437,6 +460,9 @@ static long rpbuf_buf_dev_ioctl(struct file *file, unsigned int cmd,
 		break;
 	case RPBUF_BUF_DEV_IOCTL_RECEIVE_BUF:
 		ret = rpbuf_buf_dev_ioctl_receive_buf(buf_dev, argp);
+		break;
+	case RPBUF_BUF_DEV_IOCTL_SET_SYNC_BUF:
+		ret = rpbuf_buf_dev_ioctl_set_sync_buf(buf_dev, argp);
 		break;
 	default:
 		dev_err(dev, "invalid rpbuf buf_dev ioctl cmd: 0x%x\n", cmd);

@@ -169,5 +169,12 @@ void rpbuf_buffer_set_pa(struct rpbuf_buffer *buffer, phys_addr_t pa);
  * Set the device address of rpbuf buffer.
  */
 void rpbuf_buffer_set_da(struct rpbuf_buffer *buffer, u64 da);
+/*
+ * Set whether the buffer is sent synchronously.
+ * if sent sync, it will block until the remoteproc complete 'rx_cb'
+ * if send async, this function doesn't care about remoteproc
+ * default is async transmit.
+ */
+int rpbuf_buffer_set_sync(struct rpbuf_buffer *buffer, bool sync);
 
 #endif

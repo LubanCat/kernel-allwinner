@@ -158,12 +158,6 @@ static ssize_t disp_sys_show(struct device *dev,
 				esd_inf.esd_check_func_pos, esd_inf.rst_cnt);
 			}
 #endif
-		} else if (dispdev->type == DISP_OUTPUT_TYPE_HDMI) {
-			int mode = dispdev->get_mode(dispdev);
-
-			count += sprintf(buf + count,
-					 "\thdmi output mode(%d)\tfps:%d.%d",
-					 mode, fps / 10, fps % 10);
 		} else if (dispdev->type == DISP_OUTPUT_TYPE_TV) {
 			int mode = dispdev->get_mode(dispdev);
 
@@ -1238,7 +1232,6 @@ static s32 parser_disp_init_para(const struct device_node *np,
 	} else if (value == 2) {
 		init_para->output_type[0] = DISP_OUTPUT_TYPE_TV;
 	} else if (value == 3) {
-		init_para->output_type[0] = DISP_OUTPUT_TYPE_HDMI;
 	} else if (value == 4) {
 		init_para->output_type[0] = DISP_OUTPUT_TYPE_VGA;
 	} else if (value == 5) {
@@ -1290,13 +1283,6 @@ static s32 parser_disp_init_para(const struct device_node *np,
 		init_para->using_device_config[0] = true;
 	}
 
-	if (of_property_read_u32(np, "screen0_output_dvi_hdmi", &value) < 0) {
-		__inf("of_property_read screen0_output_dvi_hdmi fail\n");
-	} else {
-		init_para->output_dvi_hdmi[0] = value;
-		init_para->using_device_config[0] = true;
-	}
-
 	if (of_property_read_u32(np, "screen0_output_range", &value) < 0) {
 		__inf("of_property_read screen0_output_range fail\n");
 	} else {
@@ -1333,7 +1319,6 @@ static s32 parser_disp_init_para(const struct device_node *np,
 		} else if (value == 2) {
 			init_para->output_type[1] = DISP_OUTPUT_TYPE_TV;
 		} else if (value == 3) {
-			init_para->output_type[1] = DISP_OUTPUT_TYPE_HDMI;
 		} else if (value == 4) {
 			init_para->output_type[1] = DISP_OUTPUT_TYPE_VGA;
 		} else if (value == 5) {
@@ -1383,14 +1368,6 @@ static s32 parser_disp_init_para(const struct device_node *np,
 			__inf("of_property_read screen1_output_cs fail\n");
 		} else {
 			init_para->output_cs[1] = value;
-			init_para->using_device_config[1] = true;
-		}
-
-		if (of_property_read_u32(np, "screen1_output_dvi_hdmi", &value) < 0) {
-			__inf(
-			    "of_property_read screen1_output_dvi_hdmi fail\n");
-		} else {
-			init_para->output_dvi_hdmi[1] = value;
 			init_para->using_device_config[1] = true;
 		}
 
@@ -1703,12 +1680,6 @@ static void deinit_disp_ion_mgr(struct disp_ion_mgr *ion_mgr)
 }
 #endif
 
-s32 disp_set_hdmi_func(struct disp_device_func *func)
-{
-	return bsp_disp_set_hdmi_func(func);
-}
-EXPORT_SYMBOL(disp_set_hdmi_func);
-
 s32 disp_set_edp_func(struct disp_tv_func *func)
 {
 	return bsp_disp_set_edp_func(func);
@@ -1720,12 +1691,6 @@ s32 disp_set_vdpo_func(struct disp_tv_func *func)
 	return bsp_disp_set_vdpo_func(func);
 }
 EXPORT_SYMBOL(disp_set_vdpo_func);
-
-s32 disp_set_hdmi_detect(bool hpd)
-{
-	return bsp_disp_hdmi_set_detect(hpd);
-}
-EXPORT_SYMBOL(disp_set_hdmi_detect);
 
 s32 disp_tv_register(struct disp_tv_func *func)
 {
@@ -1771,7 +1736,6 @@ int disp_device_set_config(struct disp_init_para *init,
 	config.bits = init->output_bits[screen_id];
 	config.eotf = init->output_eotf[screen_id];
 	config.cs = init->output_cs[screen_id];
-	config.dvi_hdmi = init->output_dvi_hdmi[screen_id];
 	config.range = init->output_range[screen_id];
 	config.scan = init->output_scan[screen_id];
 	config.aspect_ratio = init->output_aspect_ratio[screen_id];
@@ -1801,12 +1765,7 @@ static void start_work(struct work_struct *work)
 			    g_disp_drv.disp_init.output_type[screen_id%DE_NUM];
 			int lcd_registered =
 			    bsp_disp_get_lcd_registered(screen_id);
-			int hdmi_registered = bsp_disp_get_hdmi_registered();
 
-			__inf
-			    ("sel=%d, output_type=%d, lcd_reg=%d,hdmi_reg=%d\n",
-			     screen_id, output_type, lcd_registered,
-			     hdmi_registered);
 			if (((disp_mode == DISP_INIT_MODE_SCREEN0)
 			     && (screen_id == 0))
 			    || ((disp_mode == DISP_INIT_MODE_SCREEN1)
@@ -1815,17 +1774,6 @@ static void start_work(struct work_struct *work)
 					if (lcd_registered &&
 					    bsp_disp_get_output_type(screen_id)
 					    != DISP_OUTPUT_TYPE_LCD) {
-						disp_device_set_config(
-								       &g_disp_drv.disp_init, screen_id);
-						suspend_output_type[screen_id] =
-						    output_type;
-					}
-				} else if (output_type
-				    == DISP_OUTPUT_TYPE_HDMI) {
-					if (hdmi_registered &&
-					    bsp_disp_get_output_type(screen_id)
-					    != DISP_OUTPUT_TYPE_HDMI) {
-						msleep(600);
 						disp_device_set_config(
 								       &g_disp_drv.disp_init, screen_id);
 						suspend_output_type[screen_id] =
@@ -1840,9 +1788,7 @@ static void start_work(struct work_struct *work)
 			}
 		}
 	} else {
-		if ((g_disp_drv.para.boot_info.type == DISP_OUTPUT_TYPE_HDMI)
-		    && !bsp_disp_get_hdmi_registered())
-			return;
+
 		if (bsp_disp_get_output_type(g_disp_drv.para.boot_info.disp) !=
 		    g_disp_drv.para.boot_info.type) {
 			bsp_disp_sync_with_hw(&g_disp_drv.para);
@@ -2373,8 +2319,6 @@ static s32 disp_init(struct platform_device *pdev)
 		}
 	}
 
-	para->boot_info.dvi_hdmi =
-		g_disp_drv.disp_init.output_dvi_hdmi[para->boot_info.disp];
 	para->boot_info.range =
 		g_disp_drv.disp_init.output_range[para->boot_info.disp];
 	para->boot_info.scan =
@@ -2403,6 +2347,9 @@ static s32 disp_init(struct platform_device *pdev)
 	para->feat_init.chn_cfg_mode = g_disp_drv.disp_init.chn_cfg_mode;
 
 	bsp_disp_init(para);
+#if defined(CONFIG_SUNXI_DISP2_PQ)
+	pq_init(para);
+#endif
 
 	/*if (bsp_disp_check_device_enabled(para) == 0)
 		para->boot_info.sync = 0;
@@ -3187,19 +3134,7 @@ static int disp_blank(bool blank)
 
 	for (screen_id = 0; screen_id < num_screens; screen_id++) {
 		mgr = g_disp_drv.mgr[screen_id];
-		/* Currently remove !mgr->device condition,
-		 * avoiding problem in the following case:
-		 *
-		 *   attach manager and device -> disp blank --> blank success
-		 *   deattach manager and device -> disp unblank --> fail
-		 *   (cause don't satisfy !mgr->device condition)
-		 *   attach manager and device --> problem arises
-		 *   (manager will be always on unblank state)
-		 *
-		 * The scenario is: hdmi plug in -> enter standy
-		 *  -> hdmi plug out -> exit standby -> hdmi plug in
-		 *  -> display blank on hdmi screen
-		 */
+
 		if (!mgr)
 			continue;
 
@@ -3418,7 +3353,6 @@ int disp_suspend(struct device *dev)
 				dispdev_suspend->suspend(dispdev_suspend);
 		}
 	}
-	/* FIXME: hdmi suspend */
 	suspend_status |= DISPLAY_DEEP_SLEEP;
 	suspend_prestep = 1;
 #if defined(CONFIG_PM_RUNTIME)
@@ -3735,9 +3669,7 @@ handle_cmd:
 				break;
 
 			if (ubuffer[1]) {
-#ifdef CONFIG_ARCH_SUN50IW6
-			bsp_disp_hdmi_cec_standby_request();
-#endif
+
 #if defined(CONFIG_PM_RUNTIME)
 				if (g_disp_drv.dev)
 					pm_runtime_put(g_disp_drv.dev);
@@ -4311,29 +4243,43 @@ handle_cmd:
 		}
 		break;
 	}
+	case DISP_LCD_GET_GAMMA_TABLE:
+	{
+		if (dispdev && (dispdev->type == DISP_OUTPUT_TYPE_LCD)) {
+			u32 *gamma_tbl = kmalloc(LCD_GAMMA_TABLE_SIZE,
+						 GFP_KERNEL | __GFP_ZERO);
+			u32 size = ubuffer[2];
 
+			if (gamma_tbl == NULL) {
+				__wrn("kmalloc fail\n");
+				ret = -EFAULT;
+				break;
+			}
 
-		/* ---- hdmi --- */
-	case DISP_HDMI_SUPPORT_MODE:
-		{
-			ret =
-			    bsp_disp_hdmi_check_support_mode(ubuffer[0],
-							     ubuffer[1]);
-			break;
+			size = (size > LCD_GAMMA_TABLE_SIZE) ?
+			    LCD_GAMMA_TABLE_SIZE : size;
+
+			if (dispdev->get_gamma_tbl) {
+				ret = dispdev->get_gamma_tbl(dispdev, gamma_tbl, size);
+				if (copy_to_user((void __user *)ubuffer[1], gamma_tbl,
+									  size)) {
+					__wrn("copy_from_user fail\n");
+					kfree(gamma_tbl);
+					ret = -EFAULT;
+					break;
+				}
+			}
+			kfree(gamma_tbl);
 		}
+	}
+	break;
+
 
 	case DISP_SET_TV_HPD:
 		{
 			ret = bsp_disp_tv_set_hpd(ubuffer[0]);
 			break;
 		}
-#ifdef CONFIG_ARCH_SUN50IW6
-	case DISP_CEC_ONE_TOUCH_PLAY:
-	{
-		ret = bsp_disp_hdmi_cec_send_one_touch_play();
-		break;
-	}
-#endif
 		/* ----enhance---- */
 	case DISP_ENHANCE_ENABLE:
 		{
@@ -4686,6 +4632,11 @@ handle_cmd:
 			break;
 		}
 
+	case DISP_PQ_PROC:
+		{
+			ret = disp_ioctl_extend(cmd, (unsigned long)ubuffer);
+			break;
+		}
 
 	default:
 		ret = disp_ioctl_extend(cmd, (unsigned long)ubuffer);

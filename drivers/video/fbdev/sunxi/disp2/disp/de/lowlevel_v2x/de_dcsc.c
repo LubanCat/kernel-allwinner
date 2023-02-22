@@ -26,6 +26,7 @@
 #define CSC_ENHANCE_MODE_NUM 3
 /* must equal to ENHANCE_MODE_NUM */
 
+void pq_get_enhance(struct disp_csc_config *conig);
 static volatile struct __csc_reg_t *dcsc_dev[DE_NUM];
 static volatile struct __csc2_reg_t *dcsc2_dev[DE_NUM];
 static struct de_reg_blocks dcsc_coeff_block[DE_NUM];
@@ -68,7 +69,9 @@ int de_dcsc_apply(unsigned int sel, struct disp_csc_config *config)
 	config->contrast = _csc_enhance_setting[enhance_mode][1];
 	config->saturation = _csc_enhance_setting[enhance_mode][2];
 	config->hue = _csc_enhance_setting[enhance_mode][3];
-
+#if defined(CONFIG_SUNXI_DISP2_PQ)
+	pq_get_enhance(config);
+#endif
 	__inf("sel=%d, in_fmt=%d, mode=%d, out_fmt=%d, mode=%d, range=%d\n",
 	      sel, config->in_fmt, config->in_mode, config->out_fmt,
 	      config->out_mode, config->out_color_range);

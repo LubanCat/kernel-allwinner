@@ -49,7 +49,7 @@ typedef enum {
 
 struct priv_dev {
 	struct rwnx_cmd_mgr cmd_mgr;
-	struct sdio_func *func;
+	struct sdio_func *func[2];
 	struct device *dev;
 	struct aicwf_bus *bus_if;
 
@@ -67,7 +67,7 @@ struct priv_dev {
 };
 
 void *aicbsp_get_drvdata(void *args);
-int aicwf_sdio_writeb(struct priv_dev *aicdev, uint regaddr, u8 val);
+int aicwf_sdio_writeb(struct sdio_func *func, uint regaddr, u8 val);
 int aicwf_sdio_pwr_stctl(struct  priv_dev *aicdev, uint target);
 int aicwf_bustx_thread(void *data);
 int aicwf_busrx_thread(void *data);

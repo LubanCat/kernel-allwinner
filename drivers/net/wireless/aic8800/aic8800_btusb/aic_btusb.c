@@ -38,8 +38,10 @@
 #include "aic_btusb.h"
 
 #define AICBT_RELEASE_NAME "202012_ANDROID"
-#define VERSION "2.1.0"
-#define DRV_RELEASE_TAG "aic-btusb-20220429"
+#define VERSION            "2.1.0"
+#define DRV_RELEASE_DATE   "20220429"
+#define DRV_PATCH_LEVEL    "001"
+#define DRV_RELEASE_TAG    "aic-btusb-" DRV_RELEASE_DATE "-" DRV_PATCH_LEVEL
 
 #define SUSPNED_DW_FW 0
 

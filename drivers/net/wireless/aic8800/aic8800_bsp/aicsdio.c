@@ -31,6 +31,7 @@ static void aicbsp_platform_power_off(void);
 static void aicbsp_sdio_exit(void);
 static int  aicbsp_sdio_init(void);
 static void aicwf_sdio_hal_irqhandler(struct sdio_func *func);
+static void aicwf_sdio_hal_irqhandler_func2(struct sdio_func *func);
 static void aicwf_sdio_pwrctl_timer(struct priv_dev *aicdev, uint duration);
 static int  aicwf_sdio_func_init(struct priv_dev *aicdev);
 static void aicwf_sdio_func_deinit(struct priv_dev *aicdev);
@@ -54,6 +55,15 @@ int aicbsp_device_init(void)
 void aicbsp_device_exit(void)
 {
 }
+
+static struct device_match_entry aicdev_match_table[] = {
+	{0x544a, 0x0146, PRODUCT_ID_AIC8800D,   "aic8800d",   0, 0}, // 8800d in bootloader mode
+	{0xc8a1, 0xc18d, PRODUCT_ID_AIC8800DC,  "aic8800dc",  0, 0}, // 8800dc in bootloader mode
+//	{0x5449, 0x0145, PRODUCT_ID_AIC8800DW,  "aic8800dw",  0, 0},
+//	{0x5449, 0x0145, PRODUCT_ID_AIC8800D80, "aic8800d80", 0, 0},
+};
+
+static struct device_match_entry *aic_matched_ic;
 
 static int aicbsp_dummy_probe(struct sdio_func *func, const struct sdio_device_id *id)
 {
@@ -174,11 +184,21 @@ static int aicbsp_sdio_probe(struct sdio_func *func,
 	struct priv_dev *aicdev;
 	struct aicwf_bus *bus_if;
 	int err = -ENODEV;
+	int i = 0;
 
 	bsp_dbg("%s:%d\n", __func__, func->num);
-	if (func->num != 2) {
-		return err;
+	for (i = 0; i < sizeof(aicdev_match_table) / sizeof(aicdev_match_table[0]); i++) {
+		if (func->vendor == aicdev_match_table[i].vid && func->device == aicdev_match_table[i].pid) {
+			aic_matched_ic = &aicdev_match_table[i];
+		}
 	}
+
+	if (aic_matched_ic == NULL)
+		return err;
+
+	bsp_dbg("%s:%d, matched chip: %s\n", __func__, func->num, aic_matched_ic ? aic_matched_ic->name : "none");
+	if (func->num != 2)
+			return err;
 
 	func = func->card->sdio_func[1 - 1]; //replace 2 with 1
 	host = func->card->host;
@@ -197,9 +217,16 @@ static int aicbsp_sdio_probe(struct sdio_func *func,
 		return -ENOMEM;
 	}
 
-	aicdev->func = func;
+	aicbsp_info.chipinfo = aic_matched_ic;
+	aicdev->func[0] = func;
 	aicdev->bus_if = bus_if;
 	bus_if->bus_priv.dev = aicdev;
+
+	if (aicbsp_info.chipinfo->chipid == PRODUCT_ID_AIC8800DC) {
+		aicdev->func[1] = func->card->sdio_func[1];
+		dev_set_drvdata(&aicdev->func[1]->dev, bus_if);
+	}
+
 	dev_set_drvdata(&func->dev, bus_if);
 	aicdev->dev = &func->dev;
 	err = aicwf_sdio_func_init(aicdev);
@@ -223,6 +250,7 @@ fail:
 	dev_set_drvdata(&func->dev, NULL);
 	kfree(aicdev);
 	kfree(bus_if);
+	aic_matched_ic = NULL;
 	return err;
 }
 
@@ -244,19 +272,20 @@ static void aicbsp_sdio_remove(struct sdio_func *func)
 		goto done;
 	}
 
-	func = aicdev->func;
+	func = aicdev->func[0];
 	host = func->card->host;
 	host->caps &= ~MMC_CAP_NONREMOVABLE;
 
 	aicwf_sdio_release(aicdev);
 	aicwf_sdio_func_deinit(aicdev);
 
-	dev_set_drvdata(&aicdev->func->dev, NULL);
+	dev_set_drvdata(&aicdev->func[0]->dev, NULL);
 	kfree(aicdev);
 	kfree(bus_if);
 
 done:
 	sdiodev = NULL;
+	aic_matched_ic = NULL;
 	bsp_dbg("%s done\n", __func__);
 }
 
@@ -292,7 +321,8 @@ static int aicbsp_sdio_resume(struct device *dev)
 }
 
 static const struct sdio_device_id aicbsp_sdmmc_ids[] = {
-	{SDIO_DEVICE_CLASS(SDIO_CLASS_WLAN)},
+	{SDIO_DEVICE(0x544a, 0x0146)}, // aic8800d in bootloader mode
+	{SDIO_DEVICE(0xc8a1, 0xc18d)}, // aic8800dc in bootloader mode
 	{ },
 };
 
@@ -377,27 +407,34 @@ static void aicbsp_sdio_exit(void)
 
 static void aicbsp_sdio_release(struct priv_dev *aicdev)
 {
+	int funcnum = 1, i = 0;
+
+	if (aicbsp_info.chipinfo->chipid == PRODUCT_ID_AIC8800DC)
+		funcnum = 2;
+
 	aicdev->bus_if->state = BUS_DOWN_ST;
-	sdio_claim_host(aicdev->func);
-	sdio_release_irq(aicdev->func);
-	sdio_release_host(aicdev->func);
+	for (i = 0; i < funcnum; i++) {
+		sdio_claim_host(aicdev->func[i]);
+		sdio_release_irq(aicdev->func[i]);
+		sdio_release_host(aicdev->func[i]);
+	}
 }
 
-static int aicwf_sdio_readb(struct priv_dev *aicdev, uint regaddr, u8 *val)
+static int aicwf_sdio_readb(struct sdio_func *func, uint regaddr, u8 *val)
 {
 	int ret;
-	sdio_claim_host(aicdev->func);
-	*val = sdio_readb(aicdev->func, regaddr, &ret);
-	sdio_release_host(aicdev->func);
+	sdio_claim_host(func);
+	*val = sdio_readb(func, regaddr, &ret);
+	sdio_release_host(func);
 	return ret;
 }
 
-int aicwf_sdio_writeb(struct priv_dev *aicdev, uint regaddr, u8 val)
+int aicwf_sdio_writeb(struct sdio_func *func, uint regaddr, u8 val)
 {
 	int ret;
-	sdio_claim_host(aicdev->func);
-	sdio_writeb(aicdev->func, val, regaddr, &ret);
-	sdio_release_host(aicdev->func);
+	sdio_claim_host(func);
+	sdio_writeb(func, val, regaddr, &ret);
+	sdio_release_host(func);
 	return ret;
 }
 
@@ -408,7 +445,7 @@ static int aicwf_sdio_flow_ctrl(struct priv_dev *aicdev)
 	u32 count = 0;
 
 	while (true) {
-		ret = aicwf_sdio_readb(aicdev, SDIOWIFI_FLOW_CTRL_REG, &fc_reg);
+		ret = aicwf_sdio_readb(aicdev->func[0], SDIOWIFI_FLOW_CTRL_REG, &fc_reg);
 		if (ret) {
 			return -1;
 		}
@@ -438,9 +475,20 @@ static int aicwf_sdio_send_pkt(struct priv_dev *aicdev, u8 *buf, uint count)
 {
 	int ret = 0;
 
-	sdio_claim_host(aicdev->func);
-	ret = sdio_writesb(aicdev->func, 7, buf, count);
-	sdio_release_host(aicdev->func);
+	sdio_claim_host(aicdev->func[0]);
+	ret = sdio_writesb(aicdev->func[0], 7, buf, count);
+	sdio_release_host(aicdev->func[0]);
+
+	return ret;
+}
+
+static int aicwf_sdio_send_msg(struct priv_dev *aicdev, u8 *buf, uint count)
+{
+	int ret = 0;
+
+	sdio_claim_host(aicdev->func[0]);
+	ret = sdio_writesb(aicdev->func[1], 7, buf, count);
+	sdio_release_host(aicdev->func[1]);
 
 	return ret;
 }
@@ -454,9 +502,30 @@ static int aicwf_sdio_recv_pkt(struct priv_dev *aicdev, struct sk_buff *skbbuf,
 		return -EINVAL;;
 	}
 
-	sdio_claim_host(aicdev->func);
-	ret = sdio_readsb(aicdev->func, skbbuf->data, 8, size);
-	sdio_release_host(aicdev->func);
+	sdio_claim_host(aicdev->func[0]);
+	ret = sdio_readsb(aicdev->func[0], skbbuf->data, 8, size);
+	sdio_release_host(aicdev->func[0]);
+
+	if (ret < 0) {
+		return ret;
+	}
+	skbbuf->len = size;
+
+	return ret;
+}
+
+static int aicwf_sdio_recv_msg(struct priv_dev *aicdev, struct sk_buff *skbbuf,
+	u32 size)
+{
+	int ret;
+
+	if ((!skbbuf) || (!size)) {
+		return -EINVAL;;
+	}
+
+	sdio_claim_host(aicdev->func[1]);
+	ret = sdio_readsb(aicdev->func[1], skbbuf->data, 8, size);
+	sdio_release_host(aicdev->func[1]);
 
 	if (ret < 0) {
 		return ret;
@@ -475,7 +544,7 @@ static int aicwf_sdio_wakeup(struct priv_dev *aicdev)
 	if (aicdev->state == SDIO_SLEEP_ST) {
 		down(&aicdev->pwrctl_wakeup_sema);
 		while (write_retry) {
-			ret = aicwf_sdio_writeb(aicdev, SDIOWIFI_WAKEUP_REG, 1);
+			ret = aicwf_sdio_writeb(aicdev->func[0], SDIOWIFI_WAKEUP_REG, 1);
 			if (ret) {
 				bsp_err("sdio wakeup fail\n");
 				ret = -1;
@@ -483,7 +552,7 @@ static int aicwf_sdio_wakeup(struct priv_dev *aicdev)
 				read_retry = 10;
 				while (read_retry) {
 					u8 val;
-					ret = aicwf_sdio_readb(aicdev, SDIOWIFI_SLEEP_REG, &val);
+					ret = aicwf_sdio_readb(aicdev->func[0], SDIOWIFI_SLEEP_REG, &val);
 					if ((ret == 0) && (val & 0x10)) {
 						break;
 					}
@@ -512,7 +581,7 @@ static int aicwf_sdio_sleep_allow(struct priv_dev *aicdev)
 	struct aicwf_bus *bus_if = aicdev->bus_if;
 
 	if (bus_if->state == BUS_DOWN_ST) {
-		ret = aicwf_sdio_writeb(aicdev, SDIOWIFI_SLEEP_REG, 0x10);
+		ret = aicwf_sdio_writeb(aicdev->func[0], SDIOWIFI_SLEEP_REG, 0x10);
 		if (ret) {
 			bsp_err("Write sleep fail!\n");
 	}
@@ -523,7 +592,7 @@ static int aicwf_sdio_sleep_allow(struct priv_dev *aicdev)
 	if (aicdev->state == SDIO_ACTIVE_ST) {
 		{
 			bsp_dbg("s\n");
-			ret = aicwf_sdio_writeb(aicdev, SDIOWIFI_SLEEP_REG, 0x10);
+			ret = aicwf_sdio_writeb(aicdev->func[0], SDIOWIFI_SLEEP_REG, 0x10);
 			if (ret)
 				bsp_err("Write sleep fail!\n");
 		}
@@ -595,7 +664,7 @@ static int aicwf_sdio_intr_get_len_bytemode(struct priv_dev *aicdev, u8 *byte_le
 	if (aicdev->bus_if->state == BUS_DOWN_ST) {
 		*byte_len = 0;
 	} else {
-		ret = aicwf_sdio_readb(aicdev, SDIOWIFI_BYTEMODE_LEN_REG, byte_len);
+		ret = aicwf_sdio_readb(aicdev->func[0], SDIOWIFI_BYTEMODE_LEN_REG, byte_len);
 		aicdev->rx_priv->data_len = (*byte_len)*4;
 	}
 
@@ -659,6 +728,33 @@ struct sk_buff *aicwf_sdio_readframes(struct priv_dev *aicdev)
 	return skb;
 }
 
+static struct sk_buff *aicwf_sdio_readmessages(struct priv_dev *aicdev)
+{
+	int ret = 0;
+	u32 size = 0;
+	struct sk_buff *skb = NULL;
+	struct aicwf_bus *bus_if = dev_get_drvdata(aicdev->dev);
+
+	if (bus_if->state == BUS_DOWN_ST) {
+		bsp_dbg("bus down\n");
+		return NULL;
+	}
+
+	size = aicdev->rx_priv->data_len;
+	skb =  __dev_alloc_skb(size, GFP_KERNEL);
+	if (!skb) {
+		return NULL;
+	}
+
+	ret = aicwf_sdio_recv_msg(aicdev, skb, size);
+	if (ret) {
+		dev_kfree_skb(skb);
+		skb = NULL;
+	}
+
+	return skb;
+}
+
 static int aicwf_sdio_tx_msg(struct priv_dev *aicdev)
 {
 	int err = 0;
@@ -686,22 +782,31 @@ static int aicwf_sdio_tx_msg(struct priv_dev *aicdev)
 	} else
 		len = payload_len;
 
-	buffer_cnt = aicwf_sdio_flow_ctrl(aicdev);
-	while ((buffer_cnt <= 0 || len > (buffer_cnt * BUFFER_SIZE)) && retry < 5) {
-		retry++;
+	if (aicbsp_info.chipinfo->chipid == PRODUCT_ID_AIC8800D) {
 		buffer_cnt = aicwf_sdio_flow_ctrl(aicdev);
+		while ((buffer_cnt <= 0 || len > (buffer_cnt * BUFFER_SIZE)) && retry < 5) {
+			retry++;
+			buffer_cnt = aicwf_sdio_flow_ctrl(aicdev);
+		}
 	}
-
 	down(&aicdev->tx_priv->cmd_txsema);
-	if (buffer_cnt > 0 && len < (buffer_cnt * BUFFER_SIZE)) {
-		err = aicwf_sdio_send_pkt(aicdev, payload, len);
+
+	if (aicbsp_info.chipinfo->chipid == PRODUCT_ID_AIC8800D) {
+		if (buffer_cnt > 0 && len < (buffer_cnt * BUFFER_SIZE)) {
+			err = aicwf_sdio_send_pkt(aicdev, payload, len);
+			if (err) {
+				bsp_err("aicwf_sdio_send_pkt fail%d\n", err);
+			}
+		} else {
+			up(&aicdev->tx_priv->cmd_txsema);
+			bsp_err("tx msg fc retry fail\n");
+			return -1;
+		}
+	} else if (aicbsp_info.chipinfo->chipid == PRODUCT_ID_AIC8800DC) {
+		err = aicwf_sdio_send_msg(aicdev, payload, len);
 		if (err) {
 			bsp_err("aicwf_sdio_send_pkt fail%d\n", err);
 		}
-	} else {
-		up(&aicdev->tx_priv->cmd_txsema);
-		bsp_err("tx msg fc retry fail\n");
-		return -1;
 	}
 
 	aicdev->tx_priv->cmd_txstate = false;
@@ -759,7 +864,9 @@ static void aicwf_sdio_tx_process(struct priv_dev *aicdev)
 		return;
 	}
 
-	aicdev->tx_priv->fw_avail_bufcnt = aicwf_sdio_flow_ctrl(aicdev);
+	if (!aicwf_is_framequeue_empty(&aicdev->tx_priv->txq))
+		aicdev->tx_priv->fw_avail_bufcnt = aicwf_sdio_flow_ctrl(aicdev);
+
 	while (!aicwf_is_framequeue_empty(&aicdev->tx_priv->txq)) {
 		aicwf_sdio_send(aicdev->tx_priv);
 		if (aicdev->tx_priv->cmd_txstate)
@@ -966,14 +1073,37 @@ static int aicwf_sdio_bus_start(struct device *dev)
 	struct priv_dev *aicdev = bus_if->bus_priv.dev;
 	int ret = 0;
 
-	sdio_claim_host(aicdev->func);
-	sdio_claim_irq(aicdev->func, aicwf_sdio_hal_irqhandler);
-	//enable sdio interrupt
-	ret = aicwf_sdio_writeb(aicdev, SDIOWIFI_INTR_CONFIG_REG, 0x07);
-	sdio_release_host(aicdev->func);
+	if (aicbsp_info.chipinfo->chipid == PRODUCT_ID_AIC8800D) {
+		sdio_claim_host(aicdev->func[0]);
+		sdio_claim_irq(aicdev->func[0], aicwf_sdio_hal_irqhandler);
+		//enable sdio interrupt
+		ret = aicwf_sdio_writeb(aicdev->func[0], SDIOWIFI_INTR_CONFIG_REG, 0x07);
+		if (ret != 0)
+			bsp_err("intr register failed:%d\n", ret);
+		sdio_release_host(aicdev->func[0]);
+	} else if (aicbsp_info.chipinfo->chipid == PRODUCT_ID_AIC8800DC) {
+		sdio_claim_host(aicdev->func[0]);
 
-	if (ret != 0)
-		bsp_err("intr register failed:%d\n", ret);
+		//since we have func2 we don't register irq handler
+		sdio_claim_irq(aicdev->func[0], NULL);
+		sdio_claim_irq(aicdev->func[1], NULL);
+
+		aicdev->func[0]->irq_handler = (sdio_irq_handler_t *)aicwf_sdio_hal_irqhandler;
+		aicdev->func[1]->irq_handler = (sdio_irq_handler_t *)aicwf_sdio_hal_irqhandler_func2;
+		sdio_release_host(aicdev->func[0]);
+
+		//enable sdio interrupt
+		ret = aicwf_sdio_writeb(aicdev->func[0], SDIOWIFI_INTR_CONFIG_REG, 0x07);
+
+		if (ret != 0)
+			bsp_err("intr register failed:%d\n", ret);
+
+		//enable sdio interrupt
+		ret = aicwf_sdio_writeb(aicdev->func[1], SDIOWIFI_INTR_CONFIG_REG, 0x07);
+
+		if (ret != 0)
+			bsp_err("func2 intr register failed:%d\n", ret);
+	}
 
 	bus_if->state = BUS_UP_ST;
 
@@ -1067,10 +1197,10 @@ static void aicwf_sdio_hal_irqhandler(struct sdio_func *func)
 		return;
 	}
 
-	ret = aicwf_sdio_readb(aicdev, SDIOWIFI_BLOCK_CNT_REG, &intstatus);
+	ret = aicwf_sdio_readb(aicdev->func[0], SDIOWIFI_BLOCK_CNT_REG, &intstatus);
 	while (ret || (intstatus & SDIO_OTHER_INTERRUPT)) {
 		bsp_err("ret=%d, intstatus=%x\r\n", ret, intstatus);
-		ret = aicwf_sdio_readb(aicdev, SDIOWIFI_BLOCK_CNT_REG, &intstatus);
+		ret = aicwf_sdio_readb(aicdev->func[0], SDIOWIFI_BLOCK_CNT_REG, &intstatus);
 	}
 	aicdev->rx_priv->data_len = intstatus * SDIOWIFI_FUNC_BLOCKSIZE;
 
@@ -1084,6 +1214,52 @@ static void aicwf_sdio_hal_irqhandler(struct sdio_func *func)
 		}
 	} else {
 		bsp_err("Interrupt but no data\n");
+	}
+
+	if (pkt)
+		aicwf_sdio_enq_rxpkt(aicdev, pkt);
+
+	complete(&bus_if->busrx_trgg);
+}
+
+static void aicwf_sdio_hal_irqhandler_func2(struct sdio_func *func)
+{
+	struct aicwf_bus *bus_if = sdiodev->bus_if;
+	struct priv_dev *aicdev = sdiodev;
+	u8 intstatus = 0;
+	u8 byte_len = 0;
+	struct sk_buff *pkt = NULL;
+	int ret;
+
+	if (!bus_if || bus_if->state == BUS_DOWN_ST) {
+		if (!bus_if)
+			bsp_err("bus if none\n");
+		else
+			bsp_err("bus state down\n");
+		bsp_err("bus err\n");
+		return;
+	}
+
+	ret = aicwf_sdio_readb(aicdev->func[1], SDIOWIFI_BLOCK_CNT_REG, &intstatus);
+
+	while (ret || (intstatus & SDIO_OTHER_INTERRUPT)) {
+		bsp_err("ret=%d, intstatus=%x\r\n", ret, intstatus);
+		ret = aicwf_sdio_readb(aicdev->func[0], SDIOWIFI_BLOCK_CNT_REG, &intstatus);
+	}
+	aicdev->rx_priv->data_len = intstatus * SDIOWIFI_FUNC_BLOCKSIZE;
+	if (intstatus > 0) {
+		if (intstatus < 64) {
+			pkt = aicwf_sdio_readmessages(aicdev);
+		} else {
+			bsp_info("byte mode len=%d\r\n", byte_len);
+
+			aicwf_sdio_intr_get_len_bytemode(aicdev, &byte_len);//byte_len must<= 128
+			pkt = aicwf_sdio_readmessages(aicdev);
+		}
+	} else {
+	#ifndef CONFIG_PLATFORM_ALLWINNER
+		bsp_err("Interrupt but no data\n");
+	#endif
 	}
 
 	if (pkt)
@@ -1122,20 +1298,26 @@ static void aicwf_sdio_release(struct priv_dev *aicdev)
 {
 	struct aicwf_bus *bus_if;
 	int ret = 0;
+	int funcnum = 1, i = 0;
 
 	bsp_dbg("%s\n", __func__);
 
 	bus_if = aicdev->bus_if;
 	bus_if->state = BUS_DOWN_ST;
 
-	sdio_claim_host(aicdev->func);
-	//disable sdio interrupt
-	ret = aicwf_sdio_writeb(aicdev, SDIOWIFI_INTR_CONFIG_REG, 0x0);
-	if (ret < 0) {
-		bsp_err("reg:%d write failed!\n", SDIOWIFI_INTR_CONFIG_REG);
+	if (aicbsp_info.chipinfo->chipid == PRODUCT_ID_AIC8800DC)
+		funcnum = 2;
+
+	for (i = 0; i < funcnum; i++) {
+		sdio_claim_host(aicdev->func[i]);
+		//disable sdio interrupt
+		ret = aicwf_sdio_writeb(aicdev->func[i], SDIOWIFI_INTR_CONFIG_REG, 0x0);
+		if (ret < 0) {
+			bsp_err("reg:%d write failed!\n", SDIOWIFI_INTR_CONFIG_REG);
+		}
+		sdio_release_irq(aicdev->func[i]);
+		sdio_release_host(aicdev->func[i]);
 	}
-	sdio_release_irq(aicdev->func);
-	sdio_release_host(aicdev->func);
 
 	if (aicdev->dev)
 		aicwf_bus_deinit(aicdev->dev);
@@ -1159,25 +1341,25 @@ static int aicwf_sdio_func_init(struct priv_dev *aicdev)
 	struct aicbsp_feature_t feature;
 
 	aicbsp_get_feature(&feature);
-	host = aicdev->func->card->host;
+	host = aicdev->func[0]->card->host;
 
-	sdio_claim_host(aicdev->func);
-	aicdev->func->card->quirks |= MMC_QUIRK_LENIENT_FN0;
-	sdio_f0_writeb(aicdev->func, feature.sdio_phase, 0x13, &ret);
+	sdio_claim_host(aicdev->func[0]);
+	aicdev->func[0]->card->quirks |= MMC_QUIRK_LENIENT_FN0;
+	sdio_f0_writeb(aicdev->func[0], feature.sdio_phase, 0x13, &ret);
 	if (ret < 0) {
 		bsp_err("write func0 fail %d\n", ret);
 		return ret;
 	}
 
-	ret = sdio_set_block_size(aicdev->func, SDIOWIFI_FUNC_BLOCKSIZE);
+	ret = sdio_set_block_size(aicdev->func[0], SDIOWIFI_FUNC_BLOCKSIZE);
 	if (ret < 0) {
 		bsp_err("set blocksize fail %d\n", ret);
-		sdio_release_host(aicdev->func);
+		sdio_release_host(aicdev->func[0]);
 		return ret;
 	}
-	ret = sdio_enable_func(aicdev->func);
+	ret = sdio_enable_func(aicdev->func[0]);
 	if (ret < 0) {
-		sdio_release_host(aicdev->func);
+		sdio_release_host(aicdev->func[0]);
 		bsp_err("enable func fail %d.\n", ret);
 	}
 
@@ -1186,16 +1368,49 @@ static int aicwf_sdio_func_init(struct priv_dev *aicdev)
 		host->ops->set_ios(host, &host->ios);
 		bsp_dbg("Set SDIO Clock %d MHz\n", host->ios.clock/1000000);
 	}
-	sdio_release_host(aicdev->func);
+	sdio_release_host(aicdev->func[0]);
 
-	ret = aicwf_sdio_writeb(aicdev, SDIOWIFI_REGISTER_BLOCK, block_bit0);
+	if (aicbsp_info.chipinfo->chipid == PRODUCT_ID_AIC8800DC) {
+		sdio_claim_host(aicdev->func[1]);
+
+		//set sdio blocksize
+		ret = sdio_set_block_size(aicdev->func[1], SDIOWIFI_FUNC_BLOCKSIZE);
+		if (ret < 0) {
+			printk("set func2 blocksize fail %d\n", ret);
+			sdio_release_host(aicdev->func[1]);
+			return ret;
+		}
+
+		//set sdio enable func
+		ret = sdio_enable_func(aicdev->func[1]);
+		if (ret < 0) {
+			printk("enable func2 fail %d.\n", ret);
+		}
+
+		sdio_release_host(aicdev->func[1]);
+
+		ret = aicwf_sdio_writeb(aicdev->func[1], SDIOWIFI_REGISTER_BLOCK, block_bit0);
+		if (ret < 0) {
+			printk("reg:%d write failed!\n", SDIOWIFI_REGISTER_BLOCK);
+			return ret;
+		}
+
+		//1: no byte mode
+		ret = aicwf_sdio_writeb(aicdev->func[1], SDIOWIFI_BYTEMODE_ENABLE_REG, byte_mode_disable);
+		if (ret < 0) {
+			printk("reg:%d write failed!\n", SDIOWIFI_BYTEMODE_ENABLE_REG);
+			return ret;
+		}
+	}
+
+	ret = aicwf_sdio_writeb(aicdev->func[0], SDIOWIFI_REGISTER_BLOCK, block_bit0);
 	if (ret < 0) {
 		bsp_err("reg:%d write failed!\n", SDIOWIFI_REGISTER_BLOCK);
 		return ret;
 	}
 
 	//1: no byte mode
-	ret = aicwf_sdio_writeb(aicdev, SDIOWIFI_BYTEMODE_ENABLE_REG, byte_mode_disable);
+	ret = aicwf_sdio_writeb(aicdev->func[0], SDIOWIFI_BYTEMODE_ENABLE_REG, byte_mode_disable);
 	if (ret < 0) {
 		bsp_err("reg:%d write failed!\n", SDIOWIFI_BYTEMODE_ENABLE_REG);
 		return ret;
@@ -1206,9 +1421,9 @@ static int aicwf_sdio_func_init(struct priv_dev *aicdev)
 
 static void aicwf_sdio_func_deinit(struct priv_dev *aicdev)
 {
-	sdio_claim_host(aicdev->func);
-	sdio_disable_func(aicdev->func);
-	sdio_release_host(aicdev->func);
+	sdio_claim_host(aicdev->func[0]);
+	sdio_disable_func(aicdev->func[0]);
+	sdio_release_host(aicdev->func[0]);
 }
 
 static void *aicwf_sdio_bus_init(struct priv_dev *aicdev)

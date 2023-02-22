@@ -1306,6 +1306,16 @@
 			#thermal-sensor-cells = <1>;
 		};
 
+		gpadc: gpadc@5070000 {
+			compatible = "allwinner,sunxi-gpadc";
+			reg = <0x0 0x05070000 0x0 0x3ff>;
+			interrupts = <GIC_SPI 18 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&ccu CLK_BUS_GPADC>;
+			clock-names = "bus";
+			resets = <&ccu RST_BUS_GPADC>;
+			status = "disabled";
+		};
+
 		keyboard: keyboard@5070800 {
 			compatible = "allwinner,keyboard_1350mv";
 			reg = <0x0 0x05070800 0x0 0x400>;

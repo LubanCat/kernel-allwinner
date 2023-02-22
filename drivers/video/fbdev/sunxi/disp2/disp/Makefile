@@ -12,7 +12,7 @@ disp-$(CONFIG_DISP2_SUNXI_COMPOSER) += dev_composer.o
 disp-objs += de/disp_display.o de/disp_features.o de/disp_device.o \
 	     de/disp_lcd.o de/disp_manager.o de/disp_private.o \
 	     de/disp_smart_backlight.o de/disp_enhance.o de/disp_capture.o \
-	     de/disp_hdmi.o de/disp_tv.o de/disp_vdevice.o \
+	     de/disp_tv.o de/disp_vdevice.o \
 	     de/disp_vga.o \
 	     de/disp_vdpo.o de/disp_edp.o de/disp_rtwb.o
 disp-$(CONFIG_EINK_PANEL_USED) += de/disp_eink_manager.o \
@@ -65,6 +65,7 @@ disp-$(CONFIG_LCD_SUPPORT_CC08021801_310_800X1280) += lcd/CC08021801_310_800X128
 disp-$(CONFIG_LCD_SUPPORT_K080_IM2HYL802R_800X1280) += lcd/K080_IM2HYL802R_800X1280.o
 disp-$(CONFIG_LCD_SUPPORT_K101_IM2BYL02_L_800X1280) += lcd/K101_IM2BYL02_L_800X1280.o
 disp-$(CONFIG_LCD_SUPPORT_NT35510_MIPI) += lcd/nt35510.o
+disp-$(CONFIG_LCD_SUPPORT_B080UAN01_MIPI1200X1920) += lcd/b080uan01_mipi1200x1920.o
 disp-y += lcd/super_lcd_driver.o
 
 disp-$(CONFIG_EINK_PANEL_USED) += de/disp_eink_manager.o \
@@ -72,3 +73,6 @@ disp-$(CONFIG_EINK_PANEL_USED) += de/disp_eink_manager.o \
 		de/disp_format_convert.o lcd/default_eink.o
 
 disp-objs += $(obj_low)
+
+disp-$(CONFIG_SUNXI_DISP2_PQ) += pq/drv_pq.o pq/pq_common.o
+

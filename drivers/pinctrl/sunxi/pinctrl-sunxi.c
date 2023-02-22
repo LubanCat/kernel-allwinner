@@ -534,8 +534,6 @@ static int sunxi_pinctrl_set_io_bias_cfg(struct sunxi_pinctrl *pctl,
 		else
 			val = 0xD; /* 3.3V */
 
-		pin -= pctl->desc->pin_base;
-
 		reg = readl(pctl->membase + sunxi_grp_config_reg(pin));
 		reg &= ~IO_BIAS_MASK;
 		writel(reg | val, pctl->membase + sunxi_grp_config_reg(pin));
@@ -695,11 +693,13 @@ static int sunxi_pconf_set(struct pinctrl_dev *pctldev, unsigned pin,
 			   unsigned long *configs, unsigned num_configs)
 {
 	struct sunxi_pinctrl *pctl = pinctrl_dev_get_drvdata(pctldev);
-	unsigned short bank = pin / PINS_PER_BANK;
-	unsigned short bank_offset = bank - pctl->desc->pin_base /
-					    PINS_PER_BANK;
-	struct sunxi_pinctrl_regulator *s_reg = &pctl->regulators[bank_offset];
+	unsigned short bank_offset;
+	struct sunxi_pinctrl_regulator *s_reg;
 	int i;
+
+	pin -= pctl->desc->pin_base;
+	bank_offset = pin / PINS_PER_BANK;
+	s_reg = &pctl->regulators[bank_offset];
 
 	for (i = 0; i < num_configs; i++) {
 		enum pin_config_param param;

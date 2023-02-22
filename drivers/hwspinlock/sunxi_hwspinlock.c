@@ -237,3 +237,4 @@ module_exit(sunxi_hwspinlock_exit);
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("Hardware spinlock driver for SUNXI");
 MODULE_AUTHOR("Feng Xia <xiafeng@allwinnertech.com>");
+MODULE_VERSION("1.0.0");

@@ -8,6 +8,7 @@
 #include <linux/mtd/aw-spinand.h>
 #include <linux/mtd/partitions.h>
 
+#include "physic/physic.h"
 #include "sunxi-spinand.h"
 
 static ssize_t aw_spinand_sysfs_show(struct kobject *kobj,
@@ -18,6 +19,7 @@ static ssize_t aw_spinand_show_arch(struct aw_spinand *spinand, char *buf);
 static ssize_t aw_spinand_show_nanddbg(struct aw_spinand *spinand, char *buf);
 static ssize_t aw_spinand_show_version(struct aw_spinand *spinand, char *buf);
 static ssize_t aw_spinand_show_badblk(struct aw_spinand *spinand, char *buf);
+static ssize_t aw_spinand_show_uid(struct aw_spinand *spinand, char *buf);
 
 static struct attribute attr_debug = {
 	.name = "nand_debug",
@@ -39,11 +41,17 @@ static struct attribute attr_version = {
 	.mode = S_IRUGO,
 };
 
+static struct attribute attr_uid = {
+	.name = "uid",
+	.mode = S_IRUGO,
+};
+
 static struct attribute *sysfs_attrs[] = {
 	&attr_debug,
 	&attr_arch,
 	&attr_badblk,
 	&attr_version,
+	&attr_uid,
 	NULL,
 };
 
@@ -70,6 +78,10 @@ static struct aw_spinand_attr attr_ops_array[] = {
 	{
 		.attr = &attr_badblk,
 		.show = aw_spinand_show_badblk,
+	},
+	{
+		.attr = &attr_uid,
+		.show = aw_spinand_show_uid,
 	},
 };
 
@@ -255,6 +267,80 @@ static ssize_t aw_spinand_show_badblk(struct aw_spinand *spinand, char *buf)
 	ret += snprintf(buf + ret, pagesize - ret, "\n");
 
 	return ret;
+}
+
+static ssize_t aw_spinand_show_uid(struct aw_spinand *spinand, char *buf)
+{
+#define UID_LEN	32
+	int ret, i;
+	struct aw_spinand_chip *chip = spinand_to_chip(spinand);
+	struct aw_spinand_chip_ops *ops = chip->ops;
+	struct aw_spinand_chip_request req = {0};
+	u8 reg, sou_reg;
+	unsigned char uid_buf[UID_LEN] = {0x00};
+	unsigned int pagesize = 1 << PAGE_SHIFT;
+	unsigned int rx_bit = chip->rx_bit;
+
+	ret = ops->get_otp(chip, &sou_reg);
+	if (ret)
+		goto err;
+	/* Enable OTP_EN */
+	reg = (sou_reg | CFG_OTP_ENABLE) & ~CFG_QUAD_ENABLE;
+	ret = ops->set_otp(chip, reg);
+	if (ret)
+		goto err;
+	/* Check OTP whether enable */
+	ret = ops->get_otp(chip, &reg);
+	if (ret)
+		goto err;
+	if (!(reg & CFG_OTP_ENABLE))
+		goto err;
+
+	req.block = 0;
+	req.page = 0;
+	req.pageoff = 0;
+	req.databuf = uid_buf;
+	req.datalen = UID_LEN;
+	req.oobbuf = NULL;
+	req.ooblen = 0;
+	chip->rx_bit = SPI_NBITS_SINGLE;
+
+	if ((0xC8 == chip->info->phy_info->NandID[0]) && (0xb1 == chip->info->phy_info->NandID[1])) {
+		req.page = 6;
+	}
+
+	ret = ops->phy_read_page(chip, &req);
+	if (ret < 0) {
+		pr_err("read single page failed: %d\n", ret);
+		goto err;
+	} else if (ret == ECC_LIMIT) {
+		pr_debug("ecc limit: block: %u page: %u\n", req.block, req.page);
+		goto err;
+	} else if (ret == ECC_ERR) {
+		pr_err("ecc err: block: %u page: %u\n", req.block, req.page);
+		goto err;
+	}
+	chip->rx_bit = rx_bit;
+
+	/* Disable OTP_EN */
+	ret = ops->set_otp(chip, sou_reg);
+	if (ret)
+		goto err;
+
+	ret = 0;
+	ret += snprintf(buf + ret, pagesize - ret, "UID:");
+	for (i = 0; i < UID_LEN; i++) {
+		ret += snprintf(buf + ret, pagesize - ret, " %u", uid_buf[i]);
+	}
+	ret += snprintf(buf + ret, pagesize - ret, "\n");
+
+	return ret;
+err:
+	chip->rx_bit = rx_bit;
+	/* Disable OTP_EN */
+	ret = ops->set_otp(chip, sou_reg);
+	pr_err("get uid failed\n");
+	return -EINVAL;
 }
 
 static ssize_t aw_spinand_show_nanddbg(struct aw_spinand *spinand, char *buf)

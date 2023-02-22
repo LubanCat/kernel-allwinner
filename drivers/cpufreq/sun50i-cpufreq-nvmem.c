@@ -325,6 +325,7 @@ static void sun8iw20_nvmem_xlate(u32 *versions, char *name)
 {
 	switch (ver_data.nv_speed & SUN8IW20_SPEED_MASK) {
 	case 0x6000:
+	case 0x6800:
 		*versions = 0b0010;
 		sun8iw20_bin_xlate(false, true, name, ver_data.nv_bin, versions);
 		break;

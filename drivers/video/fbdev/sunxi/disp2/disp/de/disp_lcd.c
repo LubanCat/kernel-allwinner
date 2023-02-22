@@ -2782,6 +2782,27 @@ static s32 disp_lcd_set_gamma_tbl(struct disp_device *lcd,
 	return 0;
 }
 
+static s32 disp_lcd_get_gamma_tbl(struct disp_device *lcd,
+			unsigned int *gamma_table, unsigned int size)
+{
+	struct disp_lcd_private_data *lcdp = disp_lcd_get_priv(lcd);
+	unsigned long flags;
+
+	if ((lcd == NULL) || (lcdp == NULL)
+	    || (gamma_table == NULL)) {
+		DE_WRN("NULL hdl!\n");
+		return 0;
+	}
+
+	size = (size > LCD_GAMMA_TABLE_SIZE) ?
+	    LCD_GAMMA_TABLE_SIZE : size;
+	spin_lock_irqsave(&lcd_data_lock, flags);
+	memcpy(gamma_table, lcdp->panel_extend_info.lcd_gamma_tbl, size);
+	spin_unlock_irqrestore(&lcd_data_lock, flags);
+
+	return 0;
+}
+
 static s32 disp_lcd_enable_gamma(struct disp_device *lcd)
 {
 	struct disp_lcd_private_data *lcdp = disp_lcd_get_priv(lcd);
@@ -3254,6 +3275,7 @@ s32 disp_init_lcd(struct disp_bsp_init_para *para)
 		lcd->is_in_safe_period = disp_lcd_is_in_safe_period;
 		lcd->usec_before_vblank = disp_lcd_usec_before_vblank;
 		lcd->set_gamma_tbl = disp_lcd_set_gamma_tbl;
+		lcd->get_gamma_tbl = disp_lcd_get_gamma_tbl;
 		lcd->enable_gamma = disp_lcd_enable_gamma;
 		lcd->disable_gamma = disp_lcd_disable_gamma;
 		lcd->get_fps = disp_lcd_get_fps;

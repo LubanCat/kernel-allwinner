@@ -1555,27 +1555,6 @@
 			status = "okay";
 		};
 
-		hdmi: hdmi@5500000 {
-			compatible = "allwinner,sunxi-hdmi";
-			reg = <0x0 0x05500000 0x0 0xfffff>;
-			interrupts = <GIC_SPI 93 IRQ_TYPE_LEVEL_HIGH>;
-			clocks = <&ccu CLK_BUS_HDMI>,
-				<&ccu CLK_HDMI_24M>,
-				<&ccu CLK_HDMI_CEC>,
-				<&ccu CLK_TCON_TV>;
-			clock-names = "clk_bus_hdmi",
-					"clk_ddc",
-					"clk_cec",
-					"clk_tcon_tv";
-			resets = <&ccu RST_BUS_HDMI_SUB>,
-				<&ccu RST_BUS_HDMI_MAIN>;
-			reset-names = "rst_bus_sub",
-				      "rst_bus_main";
-			assigned-clocks = <&ccu CLK_HDMI_CEC>;
-			assigned-clock-parents = <&ccu CLK_HDMI_CEC_32K>;
-			assigned-clock-rates = <0>;
-			status = "okay";
-		};
 		usbc0:usbc0@0 {
 			device_type = "usbc0";
 			compatible = "allwinner,sunxi-otg-manager";
@@ -1922,13 +1901,6 @@
 			simple-audio-card,cpu {
 				sound-dai = <&daudio2>;
 			};
-		};
-
-		hdmiaudio: hdmiaudio@20340a4 {
-			#sound-dai-cells = <0>;
-			reg = <0x0 0x020340a4 0x0 0x4>;
-			compatible = "allwinner,sunxi-hdmiaudio";
-			status = "disabled";
 		};
 
 		/* spdif addr: 0x02036000, the others is invalid to avoid build warining */

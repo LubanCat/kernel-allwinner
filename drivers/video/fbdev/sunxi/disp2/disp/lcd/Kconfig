@@ -217,3 +217,8 @@ config LCD_SUPPORT_NT35510_MIPI
 	help
 		If you want to support nt35510_mipi panel for display driver, select it.
 
+config LCD_SUPPORT_B080UAN01_MIPI1200X1920
+	bool "LCD support b080uan01 mipi 1200x1920 panel"
+	default n
+	help
+		If you want to support b080uan01 mipi 1200x1920 panel for display driver, select it.

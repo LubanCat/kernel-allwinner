@@ -1,10 +1,7 @@
 /*
- * drivers/pwm/pwm-sunxi.c
- *
  * Allwinnertech pulse-width-modulation controller driver
  *
  * Copyright (C) 2015 AllWinner
- *
  *
  * This file is licensed under the terms of the GNU General Public
  * License version 2. This program is licensed "as is" without any
@@ -39,9 +36,7 @@
 #define PWM_BIND_NUM 2
 #define PWM_PIN_STATE_ACTIVE "active"
 #define PWM_PIN_STATE_SLEEP "sleep"
-#define SUNXI_PWM_BIND_DEFAULT	255
-
-#define CLEAR_LOW_BITS
+#define SUNXI_PWM_BIND_DEFAULT 255
 
 #define SETMASK(width, shift)   ((width?((-1U) >> (32-width)):0)  << (shift))
 #define CLRMASK(width, shift)   (~(SETMASK(width, shift)))
@@ -84,6 +79,7 @@ struct sunxi_pwm_hw_data {
 	u32 cflr_base_offset;  /* PWM capture fall lock register */
 	int pm_regs_num;  /* PWM pm related register length */
 	bool clk_gating_separate;  /* PWM clk gating register whether to separate */
+	bool has_clock;  /* flags for the existence of clock and reset resources */
 };
 
 struct sunxi_pwm_chip {
@@ -93,8 +89,8 @@ struct sunxi_pwm_chip {
 	struct pwm_chip pwm_chip;
 	void __iomem *base;
 	struct sunxi_pwm_config *config;
-	struct clk	*clk;
-	struct reset_control	*reset;
+	struct clk *clk;
+	struct reset_control *reset;
 	unsigned int group_ch;
 	unsigned int group_polarity;
 	unsigned int group_period;
@@ -117,6 +113,25 @@ static struct sunxi_pwm_hw_data sunxi_pwm_v100_data = {
 	.cflr_base_offset = 0x0060 + 0x0014,
 	.clk_gating_separate = 0,
 	.pm_regs_num = 4,
+	.has_clock = true,
+};
+
+static struct sunxi_pwm_hw_data sunxi_pwm_v101_data = {
+	.pdzcr01_offset = 0x0030,
+	.pdzcr23_offset = 0x0034,
+	.pdzcr45_offset = 0x0038,
+	.per_offset = 0x0040,
+	.cer_offset = 0x0044,
+	.ver_reg_offset = 0x0050,
+	.pcr_base_offset = 0x0060,
+	.ppr_base_offset = 0x0060 + 0x0004,
+	.pcntr_base_offset = 0x0060 + 0x0008,
+	.ccr_base_offset = 0x0060 + 0x000c,
+	.crlr_base_offset = 0x0060 + 0x0010,
+	.cflr_base_offset = 0x0060 + 0x0014,
+	.clk_gating_separate = 0,
+	.pm_regs_num = 4,
+	.has_clock = false,
 };
 
 static struct sunxi_pwm_hw_data sunxi_pwm_v200_data = {
@@ -134,7 +149,7 @@ static struct sunxi_pwm_hw_data sunxi_pwm_v200_data = {
 	.cflr_base_offset = 0x0100 + 0x0018,
 	.clk_gating_separate = 1,
 	.pm_regs_num = 5,
-
+	.has_clock = true,
 };
 
 static inline void sunxi_pwm_save_regs(struct sunxi_pwm_chip *pc)
@@ -467,6 +482,7 @@ static int sunxi_pwm_config_single(struct pwm_chip *pwm_chip, struct pwm_device 
 		dev_err(pc->pwm_chip.dev, "get pwm channel failed\n");
 		return -EINVAL;
 	}
+	sunxi_pwm_writel(pwm_chip, reg_offset, 0);
 
 	/* src clk reg */
 	reg_clk_src_shift = PWM_CLK_SRC_SHIFT;
@@ -537,8 +553,10 @@ static int sunxi_pwm_config_single(struct pwm_chip *pwm_chip, struct pwm_device 
 				}
 			}
 		}
-		/* get active cycles/high level time */
-		/* active_cycles = entire_cycles * duty_ns / period_ns  */
+		/*
+		 * get active cycles/high level time
+		 * active_cycles = entire_cycles * duty_ns / period_ns
+		 */
 		c = (unsigned long long)entire_cycles * duty_ns;
 		do_div(c, period_ns);
 		active_cycles = c;
@@ -723,6 +741,7 @@ static int sunxi_pwm_config_dual(struct pwm_chip *pwm_chip, struct pwm_device *p
 			dev_err(pc->pwm_chip.dev, "get pwm channel failed\n");
 			return -EINVAL;
 		}
+		sunxi_pwm_writel(pwm_chip, reg_offset[i], 0);
 
 		reg_shift[i] = reg_bypass_shift;
 		reg_width[i] = PWM_BYPASS_WIDTH;
@@ -1341,6 +1360,7 @@ static int sunxi_pwm_capture(struct pwm_chip *pwm_chip, struct pwm_device *pwm_d
 		dev_err(pc->pwm_chip.dev, "get pwm channel failed\n");
 		return -EINVAL;
 	}
+	sunxi_pwm_writel(pwm_chip, reg_offset, 0);
 
 	reg_shift = PWM_CLK_GATING_SHIFT;
 	value = sunxi_pwm_readl(pwm_chip, reg_offset);
@@ -1541,16 +1561,22 @@ static int sunxi_pwm_resource_get(struct platform_device *pdev,
 		return PTR_ERR(pc->base);
 	}
 
-	pc->reset = devm_reset_control_get(&pdev->dev, NULL);
-	if (IS_ERR(pc->reset)) {
-		dev_err(&pdev->dev, "%s: can't get pwm reset clk\n", __func__);
-		return PTR_ERR(pc->reset);
-	}
+	/*
+	 * If there are clock resources, has_clock is true, apply for clock resources;
+	 * otherwise, has_clock is false, you do not need to apply for clock resources.
+	 */
+	if (pc->data->has_clock) {
+		pc->reset = devm_reset_control_get(&pdev->dev, NULL);
+		if (IS_ERR(pc->reset)) {
+			dev_err(&pdev->dev, "%s: can't get pwm reset clk\n", __func__);
+			return PTR_ERR(pc->reset);
+		}
 
-	pc->clk = devm_clk_get(&pdev->dev, NULL);
-	if (!pc->clk) {
-		dev_err(&pdev->dev, "fail to get pwm clk!\n");
-		return -EINVAL;
+		pc->clk = devm_clk_get(&pdev->dev, NULL);
+		if (!pc->clk) {
+			dev_err(&pdev->dev, "fail to get pwm clk!\n");
+			return -EINVAL;
+		}
 	}
 
 	/* read property pwm-number */
@@ -1576,36 +1602,63 @@ static int sunxi_pwm_resource_get(struct platform_device *pdev,
 	return 0;
 }
 
+static void sunxi_pwm_resource_put(struct sunxi_pwm_chip *pc)
+{
+	/* TODO: release the acquired resources here */
+}
+
+static int sunxi_pwm_clk_enable(struct platform_device *pdev,
+			     struct sunxi_pwm_chip *pc)
+{
+	int err;
+
+	if (pc->data->has_clock) {
+		/*
+		 * In order to ensure the consistent display from uboot to the kernel stage,
+		 * there is no need to reset the clock in the kernel stage.
+		 */
+		err = reset_control_deassert(pc->reset);
+		if (err) {
+			dev_err(&pdev->dev, "deassert pwm reset failed\n");
+			return err;
+		}
+
+		err = clk_prepare_enable(pc->clk);
+		if (err) {
+			dev_err(&pdev->dev, "try to enbale pwm clk failed\n");
+			reset_control_assert(pc->reset);
+			return err;
+		}
+	}
+
+	return 0;
+}
+
+static void sunxi_pwm_clk_disable(struct sunxi_pwm_chip *pc)
+{
+	if (pc->data->has_clock) {
+		clk_disable_unprepare(pc->clk);
+		reset_control_assert(pc->reset);
+	}
+}
+
 static int sunxi_pwm_hw_init(struct platform_device *pdev,
 			     struct sunxi_pwm_chip *pc)
 {
 	int err;
 
-	err = reset_control_deassert(pc->reset);
+	err = sunxi_pwm_clk_enable(pdev, pc);
 	if (err) {
-		dev_err(&pdev->dev, "deassert pwm reset failed\n");
+		dev_err(&pdev->dev, "enable pwm clock failed\n");
 		return err;
 	}
 
-	err = clk_prepare_enable(pc->clk);
-	if (err) {
-		dev_err(&pdev->dev, "try to enbale pwm clk failed\n");
-		goto assert_reset;
-	}
-
 	return 0;
-
-assert_reset:
-	reset_control_assert(pc->reset);
-
-	return err;
 }
 
 static void sunxi_pwm_hw_exit(struct sunxi_pwm_chip *pc)
 {
-	clk_disable_unprepare(pc->clk);
-
-	reset_control_assert(pc->reset);
+	sunxi_pwm_clk_disable(pc);
 }
 
 static struct pwm_ops sunxi_pwm_ops = {
@@ -1619,9 +1672,10 @@ static struct pwm_ops sunxi_pwm_ops = {
 };
 
 static const struct of_device_id sunxi_pwm_match[] = {
-	{ .compatible = "allwinner,sunxi-pwm",		.data = &sunxi_pwm_v200_data},
-	{ .compatible = "allwinner,sunxi-s_pwm",	.data = &sunxi_pwm_v200_data},
-	{ .compatible = "allwinner,sunxi-pwm-v100",	.data = &sunxi_pwm_v100_data},
+	{ .compatible = "allwinner,sunxi-pwm", .data = &sunxi_pwm_v200_data},
+	{ .compatible = "allwinner,sunxi-s_pwm", .data = &sunxi_pwm_v200_data},
+	{ .compatible = "allwinner,sunxi-pwm-v100", .data = &sunxi_pwm_v100_data},
+	{ .compatible = "allwinner,sunxi-pwm-v101", .data = &sunxi_pwm_v101_data},
 	{ /* sentinel */ },
 };
 MODULE_DEVICE_TABLE(of, sunxi_pwm_match);
@@ -1744,7 +1798,10 @@ static int sunxi_pwm_remove(struct platform_device *pdev)
 	pc = platform_get_drvdata(pdev);
 
 	pwmchip_remove(&pc->pwm_chip);
+
 	sunxi_pwm_hw_exit(pc);
+
+	sunxi_pwm_resource_put(pc);
 
 	return 0;
 }
@@ -1793,9 +1850,7 @@ static int sunxi_pwm_suspend(struct device *dev)
 
 	sunxi_pwm_save_regs(pc);
 
-	clk_disable_unprepare(pc->clk);
-
-	reset_control_assert(pc->reset);
+	sunxi_pwm_clk_disable(pc);
 
 	return 0;
 }
@@ -1804,22 +1859,11 @@ static int sunxi_pwm_resume(struct device *dev)
 {
 	struct platform_device *pdev;
 	struct sunxi_pwm_chip *pc;
-	int err;
 
 	pdev = container_of(dev, struct platform_device, dev);
 	pc = platform_get_drvdata(pdev);
 
-	err = reset_control_deassert(pc->reset);
-	if (err) {
-		pr_err("reset_control_deassert() failed\n");
-		return 0;
-	}
-
-	err = clk_prepare_enable(pc->clk);
-	if (err) {
-		pr_err("clk_prepare_enable() failed\n");
-		return 0;
-	}
+	sunxi_pwm_clk_enable(pdev, pc);
 
 	sunxi_pwm_restore_regs(pc);
 
@@ -1874,4 +1918,4 @@ MODULE_AUTHOR("lihuaxing");
 MODULE_DESCRIPTION("pwm driver");
 MODULE_LICENSE("GPL");
 MODULE_ALIAS("platform:sunxi-pwm");
-MODULE_VERSION("1.1.1");
+MODULE_VERSION("1.1.5");

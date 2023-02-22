@@ -190,6 +190,20 @@ static inline void sw_uart_disable_ier_thri(struct uart_port *port)
 	}
 }
 
+static inline bool sunxi_uart_pe_occur(unsigned int lsr)
+{
+#ifdef SUNXI_UART_PE_ERRATA
+	if ((lsr & SUNXI_UART_LSR_PE) && (lsr & SUNXI_UART_LSR_RXFIFOE)) {
+		if ((lsr & SUNXI_UART_LSR_BI) || (lsr & SUNXI_UART_LSR_FE))
+			return false;
+		return true;
+	}
+	return false;
+#else
+	return lsr & SUNXI_UART_LSR_PE;
+#endif
+}
+
 static unsigned int sw_uart_handle_rx(struct sw_uart_port *sw_uport, unsigned int lsr)
 {
 	unsigned char ch = 0;
@@ -233,7 +247,7 @@ static unsigned int sw_uart_handle_rx(struct sw_uart_port *sw_uport, unsigned in
 				 */
 				if (!ch && uart_handle_break(&sw_uport->port))
 					goto ignore_char;
-			} else if (lsr & SUNXI_UART_LSR_PE)
+			} else if (sunxi_uart_pe_occur(lsr))
 				sw_uport->port.icount.parity++;
 			else if (lsr & SUNXI_UART_LSR_FE)
 				sw_uport->port.icount.frame++;
@@ -252,7 +266,7 @@ static unsigned int sw_uart_handle_rx(struct sw_uart_port *sw_uport, unsigned in
 #endif
 			if (lsr & SUNXI_UART_LSR_BI)
 				flag = TTY_BREAK;
-			else if (lsr & SUNXI_UART_LSR_PE)
+			else if (sunxi_uart_pe_occur(lsr))
 				flag = TTY_PARITY;
 			else if (lsr & SUNXI_UART_LSR_FE)
 				flag = TTY_FRAME;
@@ -2284,4 +2298,4 @@ module_exit(sunxi_uart_exit);
 MODULE_AUTHOR("Aaron<leafy.myeh@allwinnertech.com>");
 MODULE_DESCRIPTION("Driver for Allwinner UART controller");
 MODULE_LICENSE("GPL");
-MODULE_VERSION("1.0.4");
+MODULE_VERSION("1.0.5");

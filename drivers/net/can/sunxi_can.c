@@ -43,8 +43,8 @@
 #include <linux/of_irq.h>
 #include "sunxi_can_asm.h"
 
-#define DRV_NAME "sun8i-can"
-#define DRV_VER	 "V1.3"
+#define DRV_NAME "sunxi-can"
+#define DRV_VER	 "V1.5"
 
 struct sunxi_can_priv {
 	struct can_priv can;
@@ -55,6 +55,7 @@ struct sunxi_can_priv {
 	struct pinctrl *can_pinctrl;
 	raw_spinlock_t lock;
 	int num;
+	int can_pin;
 	int tx_trigger;
 	int tx_complete;
 	int irq_max;
@@ -65,11 +66,11 @@ static const struct can_bittiming_const sunxican_bittiming_const = {
 	.name = DRV_NAME,
 	.tseg1_min = 1,
 	.tseg1_max = 16,
-	.tseg2_min = 1,
+	.tseg2_min = 2,
 	.tseg2_max = 8,
 	.sjw_max = 4,
-	.brp_min = 1,
-	.brp_max = 256,
+	.brp_min = 2,
+	.brp_max = 1024,
 	.brp_inc = 1,
 };
 
@@ -116,6 +117,8 @@ static void sunxi_can_write_cmdreg(struct sunxi_can_priv *priv, u8 val)
 	raw_spin_lock_irqsave(&priv->cmdreg_lock, flags);
 	can_asm_write_cmdreg(val, priv->base, priv->iomem_t);
 	raw_spin_unlock_irqrestore(&priv->cmdreg_lock, flags);
+	wmb();
+	rmb();
 }
 
 static int set_normal_mode(struct net_device *dev)
@@ -570,7 +573,7 @@ static int sunxi_can_open(struct net_device *dev)
 		goto exit_irq;
 	}
 
-	can_asm_fun0(priv->num);
+	can_asm_fun0(priv->num, priv->can_pin);
 	can_asm_fun1(priv->num);
 	can_asm_fun2(priv->num);
 
@@ -672,14 +675,23 @@ static int sunxi_can_probe(struct platform_device *pdev)
 	struct net_device *dev;
 	struct sunxi_can_priv *priv;
 	struct device_node *node;
-	int len, num;
+	int len;
 	struct property *pp;
-
-	dev_err(&pdev->dev, "can driver %s start probe\n", DRV_VER);
+	int num = 0, can_pin = 0;
 
 	node = pdev->dev.of_node;
+
 	pp = of_find_property(node, "id", &len);
-	num = of_read_number(pp->value, len / 4);
+	if (pp == NULL)
+		num = 0;
+	else
+		num = of_read_number(pp->value, len / 4);
+
+	pp = of_find_property(node, "can-pin", &len);
+	if (pp == NULL)
+		can_pin = 0;
+	else
+		can_pin = of_read_number(pp->value, len / 4);
 
 	irq = can_asm_probe(node, num);
 	if (irq < 0) {
@@ -719,6 +731,8 @@ static int sunxi_can_probe(struct platform_device *pdev)
 				       CAN_CTRLMODE_3_SAMPLES;
 	priv->base = addr;
 	priv->num = num;
+	priv->can_pin = can_pin;
+
 	raw_spin_lock_init(&priv->cmdreg_lock);
 	raw_spin_lock_init(&priv->lock);
 
@@ -736,7 +750,7 @@ static int sunxi_can_probe(struct platform_device *pdev)
 	device_create_file(&pdev->dev, &dev_attr_check_status);
 	devm_can_led_init(dev);
 
-	dev_info(&pdev->dev, "can driver probe ok ...\n");
+	dev_err(&pdev->dev, "can driver probe ok ...\n");
 	return 0;
 
 exit_free:

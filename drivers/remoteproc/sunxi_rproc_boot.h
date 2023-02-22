@@ -16,6 +16,7 @@
 
 #include <linux/clk.h>
 #include <linux/reset.h>
+#include <linux/list.h>
 
 struct sunxi_rproc_priv;
 
@@ -44,6 +45,8 @@ struct sunxi_rproc_hifi4_cfg {
 	struct reset_control *mod_rst;	/* mod rst control */
 	struct reset_control *cfg_rst;	/* cfg rst control */
 	struct reset_control *dbg_rst;	/* dbg rst control */
+	struct reset_control *msg_rst;	/* msgbox rst control */
+	struct pinctrl *jtag_pins;	/* dsp jtag pins */
 	u32 mod_clk_freq;		/* DSP freq */
 	void __iomem *sram_remap;
 	void __iomem *hifi4_cfg;
@@ -72,14 +75,12 @@ struct sunxi_rproc_priv {
 	const char *name;
 	struct sunxi_rproc_memory_mapping *mem_maps;
 	struct sunxi_rproc_ops *ops;
-	struct sunxi_rproc_hifi4_cfg *hifi4_cfg;
-	struct sunxi_rproc_hifi5_cfg *hifi5_cfg;
-	struct sunxi_rproc_e906_cfg *e906_cfg;
-	struct sunxi_rproc_e907_cfg *e907_cfg;
 	struct device *dev;
+	struct list_head list;
 	int mem_maps_cnt;
 	int irq;
 	u32 pc_entry;
+	void *rproc_cfg;
 	void *priv;
 };
 

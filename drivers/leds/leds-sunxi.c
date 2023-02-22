@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * drivers/leds/leds-sunxi.c - Allwinner RGB LED Driver
  *
@@ -342,6 +343,7 @@ static void sunxi_ledc_set_output_mode(struct sunxi_led *led, const char *str)
 	u32 mask = 0x7;
 	u32 shift = 6;
 	u32 reg_val = sunxi_get_reg(LEDC_CTRL_REG_OFFSET);
+
 	if (str != NULL) {
 		if (!strncmp(str, "GRB", 3))
 			val = SUNXI_OUTPUT_GRB;
@@ -916,26 +918,6 @@ static int data_show(struct seq_file *s, void *data)
 	return 0;
 }
 
-static void sunxi_ledc_set_dma_mode(struct sunxi_led *led)
-{
-	u32 reg_val = 0;
-
-	reg_val |= 1 << 5;
-	sunxi_set_reg(LEDC_DMA_CTRL_REG, reg_val);
-
-	sunxi_ledc_disable_irq(LEDC_FIFO_CPUREQ_INT_EN);
-}
-
-static void sunxi_ledc_set_cpu_mode(struct sunxi_led *led)
-{
-	u32 reg_val = 0;
-
-	reg_val &= ~(1 << 5);
-	sunxi_set_reg(LEDC_DMA_CTRL_REG, reg_val);
-
-	sunxi_ledc_enable_irq(LEDC_FIFO_CPUREQ_INT_EN);
-}
-
 static int data_open(struct inode *inode, struct file *file)
 {
 	return single_open(file, data_show, inode->i_private);
@@ -1091,6 +1073,26 @@ static void sunxi_led_remove_debugfs(struct sunxi_led *led)
 }
 #endif /* CONFIG_DEBUG_FS */
 
+static void sunxi_ledc_set_dma_mode(struct sunxi_led *led)
+{
+	u32 reg_val = 0;
+
+	reg_val |= 1 << 5;
+	sunxi_set_reg(LEDC_DMA_CTRL_REG, reg_val);
+
+	sunxi_ledc_disable_irq(LEDC_FIFO_CPUREQ_INT_EN);
+}
+
+static void sunxi_ledc_set_cpu_mode(struct sunxi_led *led)
+{
+	u32 reg_val = 0;
+
+	reg_val &= ~(1 << 5);
+	sunxi_set_reg(LEDC_DMA_CTRL_REG, reg_val);
+
+	sunxi_ledc_enable_irq(LEDC_FIFO_CPUREQ_INT_EN);
+}
+
 static void sunxi_ledc_dma_callback(void *param)
 {
 	dprintk(DEBUG_INFO, "finish\n");
@@ -1215,10 +1217,10 @@ static int sunxi_ledc_complete(struct sunxi_led *led)
 
 	if (timeout == 0) {
 		reg_val = sunxi_get_reg(LEDC_INT_STS_REG_OFFSET);
-		printk("LEDC INTERRUPT STATUS REG IS %x", reg_val);
+		pr_err("LEDC INTERRUPT STATUS REG IS %x", reg_val);
 		LED_ERR("led xfer timeout\n");
 		reg_val = sunxi_get_reg(LEDC_INT_STS_REG_OFFSET);
-		printk("LEDC INTERRUPT STATUS REG IS %x", reg_val);
+		pr_err("LEDC INTERRUPT STATUS REG IS %x", reg_val);
 		return -ETIME;
 	} else if (led->result == RESULT_ERR) {
 		return -ECOMM;
@@ -1615,8 +1617,7 @@ static void sunxi_get_para_of_property(struct sunxi_led *led)
 			!strncmp(str, "GBR", 3) ||
 			!strncmp(str, "RGB", 3) ||
 			!strncmp(str, "RBG", 3) ||
-			!strncmp(str, "BGR", 3) ||
-			!strncmp(str, "BRG", 3))
+			!strncmp(str, "BGR", 3))
 			memcpy(led->output_mode.str, str, 3);
 
 	err =  sunxi_get_str_of_property("led_regulator", &str);
@@ -1728,7 +1729,7 @@ static void led_node_init(void)
 	for (i = 0; i < ARRAY_SIZE(led_class_attrs); i++) {
 		err = class_create_file(led_class, &led_class_attrs[i]);
 		if (err) {
-			LED_ERR("class_create_file() failed! \n");
+			LED_ERR("class_create_file() failed!\n");
 			while (i--)
 				class_remove_file(led_class, &led_class_attrs[i]);
 			class_destroy(led_class);
@@ -1736,7 +1737,6 @@ static void led_node_init(void)
 		}
 	}
 }
-
 
 static int sunxi_led_probe(struct platform_device *pdev)
 {
@@ -1754,7 +1754,6 @@ static int sunxi_led_probe(struct platform_device *pdev)
 		ret = -ENOMEM;
 	}
 
-	/* global variable, edfined at the begining*/
 	sunxi_led_global = led;
 
 	platform_set_drvdata(pdev, led);
@@ -2073,7 +2072,7 @@ module_param_named(debug, debug_mask, int, 0664);
 MODULE_ALIAS("sunxi leds dirver");
 MODULE_ALIAS("platform : leds dirver");
 MODULE_LICENSE("GPL v2");
-MODULE_VERSION("1.1.1");
+MODULE_VERSION("1.2.2");
 MODULE_AUTHOR("Albert Yu <yuxyun@allwinnertech.com>");
 MODULE_AUTHOR("liuyu <SWCliuyus@allwinnertech.com>");
 MODULE_DESCRIPTION("Allwinner ledc-controller driver");

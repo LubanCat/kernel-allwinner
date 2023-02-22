@@ -14,7 +14,6 @@
 
 /* #define DEBUG */
 #include <linux/clk.h>
-#include <linux/clk/sunxi.h>
 #include <linux/clk-provider.h>
 #include <linux/dma-mapping.h>
 #include <linux/err.h>
@@ -22,6 +21,7 @@
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/regmap.h>
 #include <linux/reset.h>
 #include <asm/io.h>
@@ -58,6 +58,7 @@ static int sunxi_rproc_hifi4_set_localram(struct sunxi_rproc_priv *rproc_priv, u
 
 static int devm_sunxi_rproc_hifi4_resource_get(struct sunxi_rproc_priv *rproc_priv, struct platform_device *pdev)
 {
+	struct sunxi_rproc_hifi4_cfg *hifi4_cfg;
 	struct device *dev = &pdev->dev;
 	struct device_node *np = dev->of_node;
 	struct resource *res;
@@ -66,56 +67,67 @@ static int devm_sunxi_rproc_hifi4_resource_get(struct sunxi_rproc_priv *rproc_pr
 
 	rproc_priv->dev = dev;
 
-	rproc_priv->hifi4_cfg = devm_kzalloc(dev, sizeof(struct sunxi_rproc_hifi4_cfg), GFP_KERNEL);
-	if (!rproc_priv->hifi4_cfg) {
+	hifi4_cfg = devm_kzalloc(dev, sizeof(*hifi4_cfg), GFP_KERNEL);
+	if (!hifi4_cfg) {
 		dev_err(dev, "alloc hifi4 cfg error\n");
 		return -ENOMEM;
 	}
 
-	rproc_priv->hifi4_cfg->pll_clk = devm_clk_get(dev, "pll");
-	if (IS_ERR_OR_NULL(rproc_priv->hifi4_cfg->pll_clk)) {
+	hifi4_cfg->pll_clk = devm_clk_get(dev, "pll");
+	if (IS_ERR_OR_NULL(hifi4_cfg->pll_clk)) {
 		dev_err(dev, "no find pll in dts\n");
 		return -ENXIO;
 	}
 
-	rproc_priv->hifi4_cfg->mod_clk = devm_clk_get(dev, "mod");
-	if (IS_ERR_OR_NULL(rproc_priv->hifi4_cfg->mod_clk)) {
+	hifi4_cfg->mod_clk = devm_clk_get(dev, "mod");
+	if (IS_ERR_OR_NULL(hifi4_cfg->mod_clk)) {
 		dev_err(dev, "no find mod in dts\n");
 		return -ENXIO;
 	}
 
-	rproc_priv->hifi4_cfg->cfg_clk = devm_clk_get(dev, "cfg");
-	if (IS_ERR_OR_NULL(rproc_priv->hifi4_cfg->cfg_clk)) {
+	hifi4_cfg->cfg_clk = devm_clk_get(dev, "cfg");
+	if (IS_ERR_OR_NULL(hifi4_cfg->cfg_clk)) {
 		dev_err(dev, "no find bus in dts\n");
 		return -ENXIO;
 	}
 
-	rproc_priv->hifi4_cfg->ahbs_clk = devm_clk_get(dev, "ahbs");
-	if (IS_ERR_OR_NULL(rproc_priv->hifi4_cfg->ahbs_clk)) {
+	hifi4_cfg->ahbs_clk = devm_clk_get(dev, "ahbs");
+	if (IS_ERR_OR_NULL(hifi4_cfg->ahbs_clk)) {
 		dev_err(dev, "no find ahbs in dts\n");
 		return -ENXIO;
 	}
 
 	/* hifi4 module rst clk */
-	rproc_priv->hifi4_cfg->mod_rst = devm_reset_control_get(dev, "mod-rst");
-	if (IS_ERR_OR_NULL(rproc_priv->hifi4_cfg->mod_rst)) {
+	hifi4_cfg->mod_rst = devm_reset_control_get(dev, "mod-rst");
+	if (IS_ERR_OR_NULL(hifi4_cfg->mod_rst)) {
 		dev_err(dev, "no find mod_rst in dts\n");
 		return -ENXIO;
 	}
 
 	/* hifi4 cfg rst clk */
-	rproc_priv->hifi4_cfg->cfg_rst = devm_reset_control_get(dev, "cfg-rst");
-	if (IS_ERR_OR_NULL(rproc_priv->hifi4_cfg->cfg_rst)) {
+	hifi4_cfg->cfg_rst = devm_reset_control_get(dev, "cfg-rst");
+	if (IS_ERR_OR_NULL(hifi4_cfg->cfg_rst)) {
 		dev_err(dev, "no find cfg in dts\n");
 		return -ENXIO;
 	}
 
 	/* hifi4 dbg rst clk */
-	rproc_priv->hifi4_cfg->dbg_rst = devm_reset_control_get(dev, "dbg-rst");
-	if (IS_ERR_OR_NULL(rproc_priv->hifi4_cfg->dbg_rst)) {
+	hifi4_cfg->dbg_rst = devm_reset_control_get(dev, "dbg-rst");
+	if (IS_ERR_OR_NULL(hifi4_cfg->dbg_rst)) {
 		dev_err(dev, "no find dbg in dts\n");
 		return -ENXIO;
 	}
+
+	hifi4_cfg->msg_rst = devm_reset_control_get(dev, "msg-rst");
+	if (IS_ERR_OR_NULL(hifi4_cfg->msg_rst)) {
+		dev_err(dev, "no find dbg in dts\n");
+		return -ENXIO;
+	}
+
+	hifi4_cfg->jtag_pins = devm_pinctrl_get_select(dev, "jtag");
+	if (IS_ERR(hifi4_cfg->jtag_pins))
+		/* Only for xplorer debug, not assumed as an error */
+		dev_dbg(dev, "no find dsp jtag pins in dts or already been used\n");
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "sram-for-cpux");
 	if (IS_ERR_OR_NULL(res)) {
@@ -123,8 +135,8 @@ static int devm_sunxi_rproc_hifi4_resource_get(struct sunxi_rproc_priv *rproc_pr
 		return -ENXIO;
 	}
 
-	rproc_priv->hifi4_cfg->sram_remap = devm_ioremap_resource(dev, res);
-	if (IS_ERR_OR_NULL(rproc_priv->hifi4_cfg->sram_remap)) {
+	hifi4_cfg->sram_remap = devm_ioremap_resource(dev, res);
+	if (IS_ERR_OR_NULL(hifi4_cfg->sram_remap)) {
 		dev_err(dev, "fail to ioremap sram-remap\n");
 		return -ENXIO;
 	}
@@ -135,19 +147,19 @@ static int devm_sunxi_rproc_hifi4_resource_get(struct sunxi_rproc_priv *rproc_pr
 		return -ENXIO;
 	}
 
-	rproc_priv->hifi4_cfg->hifi4_cfg = devm_ioremap_resource(dev, res);
-	if (IS_ERR_OR_NULL(rproc_priv->hifi4_cfg->hifi4_cfg)) {
+	hifi4_cfg->hifi4_cfg = devm_ioremap_resource(dev, res);
+	if (IS_ERR_OR_NULL(hifi4_cfg->hifi4_cfg)) {
 		dev_err(dev, "fail to ioremap hifi4-cfg\n");
 		return -ENXIO;
 	}
 
-	ret = of_property_read_u32(np, "clock-frequency", &rproc_priv->hifi4_cfg->mod_clk_freq);
+	ret = of_property_read_u32(np, "clock-frequency", &hifi4_cfg->mod_clk_freq);
 	if (ret) {
 		dev_err(dev, "fail to get clock-frequency\n");
 		return -ENXIO;
 	}
 
-	dev_dbg(dev, "%s,%d rproc_priv->hifi4_cfg->mod_clk_freq = %d\n", __func__, __LINE__, rproc_priv->hifi4_cfg->mod_clk_freq);
+	dev_dbg(dev, "%s,%d hifi4_cfg->mod_clk_freq = %d\n", __func__, __LINE__, hifi4_cfg->mod_clk_freq);
 
 	ret = of_property_count_elems_of_size(np, "memory-mappings", sizeof(u32) * 3);
 	if (ret <= 0) {
@@ -182,11 +194,15 @@ static int devm_sunxi_rproc_hifi4_resource_get(struct sunxi_rproc_priv *rproc_pr
 	}
 
 	devm_kfree(dev, map_array);
+
+	rproc_priv->rproc_cfg = hifi4_cfg;
+
 	return 0;
 }
 
 static int sunxi_rproc_hifi4_start(struct sunxi_rproc_priv *rproc_priv)
 {
+	struct sunxi_rproc_hifi4_cfg *hifi4_cfg = rproc_priv->rproc_cfg;
 	struct device *dev = rproc_priv->dev;
 	int ret, rate;
 	u32 reg_val;
@@ -206,81 +222,95 @@ static int sunxi_rproc_hifi4_start(struct sunxi_rproc_priv *rproc_priv)
 		return ret;
 	}
 
+	/* reset msgbox */
+	ret = reset_control_reset(hifi4_cfg->msg_rst);
+	if (ret) {
+		dev_err(dev, "rproc reset err\n");
+		return ret;
+	}
+
 	/* set pll_clk */
-	ret = clk_prepare_enable(rproc_priv->hifi4_cfg->pll_clk);
+	ret = clk_prepare_enable(hifi4_cfg->pll_clk);
 	if (ret) {
 		dev_err(dev, "pll clk enable err\n");
 		return ret;
 	}
 
-	ret = clk_set_parent(rproc_priv->hifi4_cfg->mod_clk, rproc_priv->hifi4_cfg->pll_clk);
+	ret = clk_set_parent(hifi4_cfg->mod_clk, hifi4_cfg->pll_clk);
 	if (ret) {
 		dev_err(dev, "set mod clk parent to pll_clk err\n");
 		return ret;
 	}
 
 	/* set mod_clk_freq */
-	rate = clk_round_rate(rproc_priv->hifi4_cfg->mod_clk, rproc_priv->hifi4_cfg->mod_clk_freq);
-	ret = clk_set_rate(rproc_priv->hifi4_cfg->mod_clk, rate);
+	rate = clk_round_rate(hifi4_cfg->mod_clk, hifi4_cfg->mod_clk_freq);
+	ret = clk_set_rate(hifi4_cfg->mod_clk, rate);
 	if (ret) {
 		dev_err(dev, "set mod clk freq err\n");
 		return ret;
 	}
 
 	/* set mod_clk */
-	ret = clk_prepare_enable(rproc_priv->hifi4_cfg->mod_clk);
+	ret = clk_prepare_enable(hifi4_cfg->mod_clk);
 	if (ret) {
 		dev_err(dev, "mod clk enable err\n");
 		return ret;
 	}
 
 	/* set cfg_clk */
-	ret = clk_prepare_enable(rproc_priv->hifi4_cfg->cfg_clk);
+	ret = clk_prepare_enable(hifi4_cfg->cfg_clk);
 	if (ret) {
 		dev_err(dev, "bus clk enable err\n");
 		return ret;
 	}
 
 	/* set ahbs_clk */
-	ret = clk_prepare_enable(rproc_priv->hifi4_cfg->ahbs_clk);
+	ret = clk_prepare_enable(hifi4_cfg->ahbs_clk);
 	if (ret) {
 		dev_err(dev, "ahbs clk enable err\n");
 		return ret;
 	}
 
 	/* set cfg to deassert  */
-	ret = reset_control_deassert(rproc_priv->hifi4_cfg->cfg_rst);
+	ret = reset_control_deassert(hifi4_cfg->cfg_rst);
 	if (ret) {
 		dev_err(dev, "set cfg to deassert err\n");
 		return ret;
 	}
 
 	/* set dbg to deassert  */
-	ret = reset_control_deassert(rproc_priv->hifi4_cfg->dbg_rst);
+	ret = reset_control_deassert(hifi4_cfg->dbg_rst);
 	if (ret) {
 		dev_err(dev, "set dbg to deassert err\n");
 		return ret;
 	}
 
+	/* set msgbox to deassert  */
+	ret = reset_control_deassert(hifi4_cfg->msg_rst);
+	if (ret) {
+		dev_err(dev, "set msgbox to deassert err\n");
+		return ret;
+	}
+
 	/* set vector */
-	writel(rproc_priv->pc_entry, (rproc_priv->hifi4_cfg->hifi4_cfg + HIFI4_ALT_RESET_VEC_REG));
+	writel(rproc_priv->pc_entry, (hifi4_cfg->hifi4_cfg + HIFI4_ALT_RESET_VEC_REG));
 
 	/* set statVactorSel */
-	reg_val = readl(rproc_priv->hifi4_cfg->hifi4_cfg + HIFI4_CTRL_REG0);
+	reg_val = readl(hifi4_cfg->hifi4_cfg + HIFI4_CTRL_REG0);
 	reg_val |= 1 << BIT_START_VEC_SEL;
-	writel(reg_val, (rproc_priv->hifi4_cfg->hifi4_cfg + HIFI4_CTRL_REG0));
+	writel(reg_val, (hifi4_cfg->hifi4_cfg + HIFI4_CTRL_REG0));
 
 	/* set runstall */
 	sunxi_rproc_hifi4_set_runstall(rproc_priv, 1);
 
 	/* set hifi4 clken */
-	reg_val = readl(rproc_priv->hifi4_cfg->hifi4_cfg + HIFI4_CTRL_REG0);
+	reg_val = readl(hifi4_cfg->hifi4_cfg + HIFI4_CTRL_REG0);
 	reg_val |= 1 << BIT_HIFI4_CLKEN;
-	writel(reg_val, (rproc_priv->hifi4_cfg->hifi4_cfg + HIFI4_CTRL_REG0));
+	writel(reg_val, (hifi4_cfg->hifi4_cfg + HIFI4_CTRL_REG0));
 
 
 	/* set rst to deassert  */
-	ret = reset_control_deassert(rproc_priv->hifi4_cfg->mod_rst);
+	ret = reset_control_deassert(hifi4_cfg->mod_rst);
 	if (ret) {
 		dev_err(dev, "set mod_rst to deassert err\n");
 		return ret;
@@ -297,6 +327,7 @@ static int sunxi_rproc_hifi4_start(struct sunxi_rproc_priv *rproc_priv)
 
 static int sunxi_rproc_hifi4_stop(struct sunxi_rproc_priv *rproc_priv)
 {
+	struct sunxi_rproc_hifi4_cfg *hifi4_cfg = rproc_priv->rproc_cfg;
 	int ret;
 
 	dev_dbg(rproc_priv->dev, "%s,%d\n", __func__, __LINE__);
@@ -307,9 +338,9 @@ static int sunxi_rproc_hifi4_stop(struct sunxi_rproc_priv *rproc_priv)
 		return 0;
 	}
 
-	clk_disable(rproc_priv->hifi4_cfg->cfg_clk);
+	clk_disable(hifi4_cfg->cfg_clk);
 
-	clk_disable(rproc_priv->hifi4_cfg->mod_clk);
+	clk_disable(hifi4_cfg->mod_clk);
 
 	ret = sunxi_rproc_hifi4_reset(rproc_priv);
 	if (ret) {
@@ -322,17 +353,18 @@ static int sunxi_rproc_hifi4_stop(struct sunxi_rproc_priv *rproc_priv)
 
 static int sunxi_rproc_hifi4_reset(struct sunxi_rproc_priv *rproc_priv)
 {
+	struct sunxi_rproc_hifi4_cfg *hifi4_cfg = rproc_priv->rproc_cfg;
 	int ret;
 
-	ret = reset_control_assert(rproc_priv->hifi4_cfg->mod_rst);
+	ret = reset_control_assert(hifi4_cfg->mod_rst);
 	if (ret)
 		return -ENXIO;
 
-	ret = reset_control_assert(rproc_priv->hifi4_cfg->cfg_rst);
+	ret = reset_control_assert(hifi4_cfg->cfg_rst);
 	if (ret)
 		return -ENXIO;
 
-	ret = reset_control_assert(rproc_priv->hifi4_cfg->dbg_rst);
+	ret = reset_control_assert(hifi4_cfg->dbg_rst);
 	if (ret)
 		return -ENXIO;
 
@@ -341,24 +373,26 @@ static int sunxi_rproc_hifi4_reset(struct sunxi_rproc_priv *rproc_priv)
 
 static int sunxi_rproc_hifi4_set_localram(struct sunxi_rproc_priv *rproc_priv, u32 value)
 {
+	struct sunxi_rproc_hifi4_cfg *hifi4_cfg = rproc_priv->rproc_cfg;
 	u32 reg_val;
 
-	reg_val = readl(rproc_priv->hifi4_cfg->sram_remap);
+	reg_val = readl(hifi4_cfg->sram_remap);
 	reg_val &= ~(1 << BIT_SRAM_REMAP_ENABLE);
 	reg_val |= (value << BIT_SRAM_REMAP_ENABLE);
-	writel(reg_val, (rproc_priv->hifi4_cfg->sram_remap));
+	writel(reg_val, (hifi4_cfg->sram_remap));
 
 	return 0;
 }
 
 static int sunxi_rproc_hifi4_set_runstall(struct sunxi_rproc_priv *rproc_priv, u32 value)
 {
+	struct sunxi_rproc_hifi4_cfg *hifi4_cfg = rproc_priv->rproc_cfg;
 	u32 reg_val;
 
-	reg_val = readl(rproc_priv->hifi4_cfg->hifi4_cfg + HIFI4_CTRL_REG0);
+	reg_val = readl(hifi4_cfg->hifi4_cfg + HIFI4_CTRL_REG0);
 	reg_val &= ~(1 << BIT_RUN_STALL);
 	reg_val |= (value << BIT_RUN_STALL);
-	writel(reg_val, (rproc_priv->hifi4_cfg->hifi4_cfg + HIFI4_CTRL_REG0));
+	writel(reg_val, (hifi4_cfg->hifi4_cfg + HIFI4_CTRL_REG0));
 
 	return 0;
 }
@@ -400,4 +434,3 @@ module_exit(sunxi_rproc_hifi4_boot_exit)
 MODULE_DESCRIPTION("Allwinner sunxi rproc hifi4 boot driver");
 MODULE_AUTHOR("xuminghui <xuminghui@allwinnertech.com>");
 MODULE_LICENSE("GPL v2");
-MODULE_VERSION("1.0.0");

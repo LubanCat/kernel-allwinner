@@ -334,24 +334,23 @@
 #define DMA_THRESHOLD	32
 #define MAX_FIFO		32
 #define DMA_TIMEOUT		1000
-#define SUNXI_I2C_DEV_NAME	"sunxi-i2c"
-#define SUNXI_I2C_ID_FORMAT	SUNXI_I2C_DEV_NAME"%u"
+#define I2C_READ	true
+#define I2C_WRITE	false
 
 /* i2c driver result i2c->result */
-#define RESULT_IDLE 0
-#define RESULT_RUNNING 1
-#define RESULT_COMPLETE 2
-#define RESULT_ERR 3
-#define RESULT_NUM 4
-
-#define I2C_READ true
-#define I2C_WRITE false
+enum SUNXI_I2C_XFER_RESULT {
+	SUNXI_I2C_XFER_RESULT_NULL	= -1,
+	SUNXI_I2C_XFER_RESULT_RUNNING,
+	SUNXI_I2C_XFER_RESULT_COMPLETE,
+	SUNXI_I2C_XFER_RESULT_ERROR,
+};
 
 /* i2c transfer status i2c->status */
-enum {
-	I2C_XFER_IDLE	= 0x1,
-	I2C_XFER_START	= 0x2,
-	I2C_XFER_RUNNING = 0x4,
+enum SUNXI_I2C_XFER_STATUS {
+	SUNXI_I2C_XFER_STATUS_IDLE	= 0x1,
+	SUNXI_I2C_XFER_STATUS_START	= 0x2,
+	SUNXI_I2C_XFER_STATUS_RUNNING	= 0x4,
+	SUNXI_I2C_XFER_STATUS_SHUTDOWN	= 0x8,
 };
 
 struct sunxi_i2c_dma {
@@ -374,7 +373,6 @@ struct sunxi_i2c {
 	unsigned int msg_idx;
 	/* the current msg's buf data index -> msg->buf[buf_idx] */
 	unsigned int buf_idx;
-	unsigned int result;
 	/* for i2c core bus lock */
 	struct mutex bus_lock;
 
@@ -395,10 +393,12 @@ struct sunxi_i2c {
 	struct sunxi_i2c_dma *dma_rx;
 	struct sunxi_i2c_dma *dma_using;
 	u8 *dma_buf;
+	u32 vol;  /* the i2c io voltage */
 
 	/* other data */
 	int bus_num;
-	unsigned int status; /* start, running, idle */
+	enum SUNXI_I2C_XFER_RESULT result; /* null, running, complete, error */
+	enum SUNXI_I2C_XFER_STATUS status; /* start, running, idle, shutdown */
 	unsigned int debug_state; /* log the twi machine state */
 
 	spinlock_t lock; /* syn */
@@ -1477,7 +1477,7 @@ static int sunxi_i2c_bus_barrier(struct i2c_adapter *adap)
 /* return 0 on success, otherwise return the negative error num */
 static int sunxi_i2c_drv_complete(struct sunxi_i2c *i2c)
 {
-	unsigned long flags, timeout;
+	unsigned long timeout;
 	int ret = 0;
 
 	timeout = wait_event_timeout(i2c->wait, i2c->result, i2c->adap.timeout);
@@ -1487,12 +1487,12 @@ static int sunxi_i2c_drv_complete(struct sunxi_i2c *i2c)
 		sunxi_i2c_dump_reg(i2c, 0x200, 0x20);
 		ret = -ETIME;
 	} else {
-		if (i2c->result == RESULT_ERR) {
+		if (i2c->result == SUNXI_I2C_XFER_RESULT_ERROR) {
 			dev_err(i2c->dev, "drv-mode: xfer failed (dev addr:0x%x)\n",
 					i2c->msg->addr);
 			sunxi_i2c_dump_reg(i2c, 0x200, 0x20);
 			ret = -EINVAL;
-		} else if (i2c->result == RESULT_COMPLETE) {
+		} else if (i2c->result == SUNXI_I2C_XFER_RESULT_COMPLETE) {
 			dev_dbg(i2c->dev, "drv-mode: xfer complete\n");
 		} else {
 			dev_err(i2c->dev, "drv-mode: result err\n");
@@ -1500,17 +1500,13 @@ static int sunxi_i2c_drv_complete(struct sunxi_i2c *i2c)
 		}
 	}
 
-	spin_lock_irqsave(&i2c->lock, flags);
-	i2c->result = RESULT_IDLE;
-	spin_unlock_irqrestore(&i2c->lock, flags);
-
 	return ret;
 }
 
 /* return the xfer msgs num or the negative error num */
 static int sunxi_i2c_engine_complete(struct sunxi_i2c *i2c)
 {
-	unsigned long flags, timeout;
+	unsigned long timeout;
 	int ret;
 
 	timeout = wait_event_timeout(i2c->wait, i2c->result, i2c->adap.timeout);
@@ -1520,12 +1516,12 @@ static int sunxi_i2c_engine_complete(struct sunxi_i2c *i2c)
 		sunxi_i2c_dump_reg(i2c, 0x00, 0x20);
 		ret = -ETIME;
 	} else {
-		if (i2c->result == RESULT_ERR) {
+		if (i2c->result == SUNXI_I2C_XFER_RESULT_ERROR) {
 			dev_err(i2c->dev, "engine-mode: xfer failed(dev addr:0x%x)\n",
 					i2c->msg->addr);
 			sunxi_i2c_dump_reg(i2c, 0x00, 0x20);
 			ret = -EINVAL;
-		} else if (i2c->result == RESULT_COMPLETE) {
+		} else if (i2c->result == SUNXI_I2C_XFER_RESULT_COMPLETE) {
 			if (i2c->msg_idx != i2c->msg_num) {
 				dev_err(i2c->dev, "engine-mode: xfer incomplete(dev addr:0x%x\n",
 					i2c->msg->addr);
@@ -1539,11 +1535,6 @@ static int sunxi_i2c_engine_complete(struct sunxi_i2c *i2c)
 			ret = -EINVAL;
 		}
 	}
-
-	spin_lock_irqsave(&i2c->lock, flags);
-	i2c->status = I2C_XFER_IDLE;
-	i2c->result = RESULT_IDLE;
-	spin_unlock_irqrestore(&i2c->lock, flags);
 
 	return ret;
 }
@@ -1562,14 +1553,14 @@ static int sunxi_i2c_drv_core_process(struct sunxi_i2c *i2c)
 	if (irq & TRAN_COM_PD) {
 		dev_dbg(i2c->dev, "drv-mode: packet transmission completed\n");
 		sunxi_i2c_drv_disable_irq(i2c->base_addr, I2C_DRV_INT_EN_MASK);
-		i2c->result = RESULT_COMPLETE;
+		i2c->result = SUNXI_I2C_XFER_RESULT_COMPLETE;
 
 		/* cpu read tiggered by the interrupt tiggered
 		 * dma read tiggered by the fifo level(dma_callback when success)
 		 * */
 		if ((irq & RX_REQ_PD) && (i2c->msg->len < DMA_THRESHOLD))
 			if (sunxi_i2c_drv_recv_msg(i2c, i2c->msg))
-				i2c->result = RESULT_ERR;
+				i2c->result = SUNXI_I2C_XFER_RESULT_ERROR;
 		spin_unlock_irqrestore(&i2c->lock, flags);
 		wake_up(&i2c->wait);
 		return 0;
@@ -1622,7 +1613,7 @@ static int sunxi_i2c_drv_core_process(struct sunxi_i2c *i2c)
 
 		dev_err(i2c->dev, "drv mode: I2C BUS error state is 0x%x\n", err_sta);
 		i2c->msg_idx = err_sta;
-		i2c->result = RESULT_ERR;
+		i2c->result = SUNXI_I2C_XFER_RESULT_ERROR;
 		spin_unlock_irqrestore(&i2c->lock, flags);
 		wake_up(&i2c->wait);
 		return -err_sta;
@@ -1662,6 +1653,7 @@ static int sunxi_i2c_engine_core_process(struct sunxi_i2c *i2c)
 		}
 		/* for 7 bit addr, then directly send data byte--case 0xd0:  */
 		/* fall through */
+		fallthrough;
 	case 0xd0: /* SLA+W has transmitted,ACK received! */
 	case 0x28: /* then continue send data or current xfer end */
 		/* send register address and the write data  */
@@ -1777,7 +1769,7 @@ out_failed:
 		dev_err(i2c->dev, "STOP failed!\n");
 
 	i2c->msg_idx = -state;
-	i2c->result = RESULT_ERR;
+	i2c->result = SUNXI_I2C_XFER_RESULT_ERROR;
 	i2c->debug_state = state;
 	spin_unlock_irqrestore(&i2c->lock, flags);
 	wake_up(&i2c->wait);
@@ -1788,7 +1780,7 @@ out_success:
 	if (sunxi_i2c_engine_stop(i2c))
 		dev_err(i2c->dev, "STOP failed!\n");
 
-	i2c->result = RESULT_COMPLETE;
+	i2c->result = SUNXI_I2C_XFER_RESULT_COMPLETE;
 	i2c->debug_state = state;
 	spin_unlock_irqrestore(&i2c->lock, flags);
 	wake_up(&i2c->wait);
@@ -1986,7 +1978,7 @@ sunxi_i2c_drv_xfer(struct sunxi_i2c *i2c, struct i2c_msg *msgs, int num)
 	unsigned long flags;
 
 	spin_lock_irqsave(&i2c->lock, flags);
-	i2c->result = RESULT_IDLE;
+	i2c->result = SUNXI_I2C_XFER_RESULT_RUNNING;  /* xfer means that the i2c result is in the running state */
 	spin_unlock_irqrestore(&i2c->lock, flags);
 
 	sunxi_i2c_drv_clear_irq(i2c->base_addr, I2C_DRV_INT_STA_MASK);
@@ -2033,8 +2025,8 @@ sunxi_i2c_engine_xfer(struct sunxi_i2c *i2c, struct i2c_msg *msgs, int num)
 	i2c->msg = msgs;
 	i2c->msg_num = num;
 	i2c->msg_idx = 0;
-	i2c->result = RESULT_IDLE;
-	i2c->status = I2C_XFER_START;
+	i2c->result = SUNXI_I2C_XFER_RESULT_RUNNING;  /* xfer means that the i2c result is in the running state */
+	i2c->status = SUNXI_I2C_XFER_STATUS_START;
 	spin_unlock_irqrestore(&i2c->lock, flags);
 
 	sunxi_i2c_engine_enable_irq(base_addr);
@@ -2044,12 +2036,12 @@ sunxi_i2c_engine_xfer(struct sunxi_i2c *i2c, struct i2c_msg *msgs, int num)
 		dev_err(i2c->dev, "i2c failed to send start signal\n");
 		sunxi_i2c_soft_reset(i2c);
 		sunxi_i2c_engine_disable_irq(i2c->base_addr);
-		i2c->status = I2C_XFER_IDLE;
+		i2c->status = SUNXI_I2C_XFER_STATUS_IDLE;
 		return -EINVAL;
 	}
 
 	spin_lock_irqsave(&i2c->lock, flags);
-	i2c->status = I2C_XFER_RUNNING;
+	i2c->status = SUNXI_I2C_XFER_STATUS_RUNNING;
 	spin_unlock_irqrestore(&i2c->lock, flags);
 
 	/*
@@ -2064,6 +2056,11 @@ sunxi_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 {
 	struct sunxi_i2c *i2c = (struct sunxi_i2c *)adap->algo_data;
 	int ret;
+
+	if (i2c->status == SUNXI_I2C_XFER_STATUS_SHUTDOWN) {
+		dev_err(i2c->dev, "i2c bus is shutdown and shouldn't be working anymore\n");
+		return -EBUSY;
+	}
 
 	if (IS_ERR_OR_NULL(msgs) || (num <= 0)) {
 		dev_err(i2c->dev, "invalid argument\n");
@@ -2083,8 +2080,6 @@ sunxi_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 		goto out;
 	}
 
-	/* set the i2c status to idle */
-	i2c->result = RESULT_IDLE;
 	if (i2c->twi_drv_used)
 		ret = sunxi_i2c_drv_xfer(i2c, msgs, num);
 	else
@@ -2175,6 +2170,10 @@ static int sunxi_i2c_regulator_enable(struct sunxi_i2c *i2c)
 	if (!i2c->regulator)
 		return 0;
 
+	/* set output voltage to the dts config */
+	if (i2c->vol)
+		regulator_set_voltage(i2c->regulator, i2c->vol, i2c->vol);
+
 	if (regulator_enable(i2c->regulator)) {
 		dev_err(i2c->dev, "enable regulator failed!\n");
 		return -EINVAL;
@@ -2221,14 +2220,12 @@ static int sunxi_i2c_resource_get(struct device_node *np, struct sunxi_i2c *i2c)
 	}
 	i2c->pdev->id = i2c->bus_num;
 
-	dev_set_name(i2c->dev, SUNXI_I2C_ID_FORMAT, i2c->bus_num);
-
 	i2c->res = platform_get_resource(i2c->pdev, IORESOURCE_MEM, 0);
 	if (!i2c->res) {
 		dev_err(i2c->dev, "failed to get MEM res\n");
 		return -ENXIO;
 	}
-	i2c->base_addr = devm_ioremap_resource(&i2c->pdev->dev, i2c->res);
+	i2c->base_addr = devm_ioremap_resource(i2c->dev, i2c->res);
 	if (IS_ERR(i2c->base_addr)) {
 		dev_err(i2c->dev, "unable to ioremap\n");
 		return PTR_ERR(i2c->base_addr);
@@ -2255,13 +2252,15 @@ static int sunxi_i2c_resource_get(struct device_node *np, struct sunxi_i2c *i2c)
 		dev_err(i2c->dev, "failed to get irq\n");
 		return i2c->irq;
 	}
-	err = devm_request_irq(&i2c->pdev->dev, i2c->irq, sunxi_i2c_handler,
+	err = devm_request_irq(i2c->dev, i2c->irq, sunxi_i2c_handler,
 			i2c->irq_flag, dev_name(i2c->dev), i2c);
 	if (err) {
 		dev_err(i2c->dev, "request irq failed!\n");
 		return err;
 	}
 
+	i2c->vol = 0;
+	of_property_read_u32(np, "twi_vol", &i2c->vol);
 	err = sunxi_i2c_regulator_request(i2c);
 	if (err) {
 		dev_err(i2c->dev, "request regulator failed!\n");
@@ -2451,7 +2450,7 @@ static ssize_t sunxi_i2c_status_show(struct device *dev,
 
 	return snprintf(buf, PAGE_SIZE,
 			"i2c->bus_num = %d\n"
-			"i2c->status  = [%u] %s\n"
+			"i2c->status  = [%d] %s\n"
 			"i2c->msg_num   = %u, ->msg_idx = %u, ->buf_idx = %u\n"
 			"i2c->bus_freq  = %u\n"
 			"i2c->irq       = %d\n"
@@ -2499,13 +2498,12 @@ static int sunxi_i2c_probe(struct platform_device *pdev)
 	int err;
 
 	i2c = devm_kzalloc(&pdev->dev, sizeof(struct sunxi_i2c), GFP_KERNEL);
-	/* Do not print prompts after kzalloc errors */
 	if (IS_ERR_OR_NULL(i2c))
-		return -ENOMEM;
+		return -ENOMEM;  /* Do not print prompts after kzalloc errors */
 
 	i2c->pdev = pdev;
 	i2c->dev = &pdev->dev;
-	pdev->name = dev_name(i2c->dev);
+	i2c->result = SUNXI_I2C_XFER_RESULT_NULL;  /* initialize i2c result to NULL */
 
 	/* get dts resource */
 	err = sunxi_i2c_resource_get(pdev->dev.of_node, i2c);
@@ -2533,13 +2531,13 @@ static int sunxi_i2c_probe(struct platform_device *pdev)
 	pm_runtime_use_autosuspend(i2c->dev);
 	pm_runtime_enable(i2c->dev);
 
-	snprintf(i2c->adap.name, sizeof(i2c->adap.name), dev_name(&pdev->dev));
+	snprintf(i2c->adap.name, sizeof(i2c->adap.name), "SUNXI I2C(%pa)", &i2c->res->start);
 	mutex_init(&i2c->bus_lock);
-	i2c->status = I2C_XFER_IDLE;
+	i2c->status = SUNXI_I2C_XFER_STATUS_IDLE;
 	i2c->adap.owner = THIS_MODULE;
 	i2c->adap.nr = i2c->bus_num;
 	i2c->adap.retries = 3;
-	i2c->adap.timeout = 5*HZ;
+	i2c->adap.timeout = 3 * HZ;
 	i2c->adap.class = I2C_CLASS_HWMON | I2C_CLASS_SPD;
 	i2c->adap.algo = &sunxi_i2c_algorithm;
 	i2c->adap.bus_recovery_info = &sunxi_i2c_bus_recovery;
@@ -2603,16 +2601,30 @@ static int sunxi_i2c_remove(struct platform_device *pdev)
 
 static void sunxi_i2c_shutdown(struct platform_device *pdev)
 {
-	int timeout;
 	struct sunxi_i2c *i2c = platform_get_drvdata(pdev);
+	unsigned long flags, timeout;
 
-	for (timeout = 0; timeout < 200; timeout++) {
-		if (i2c->result == RESULT_IDLE)
-			break;
-		mdelay(10);
+	spin_lock_irqsave(&i2c->lock, flags);
+
+	/*
+	 * @TODO
+	 * in the future, the i2c->status and i2c->result variables need to be unified
+	 */
+	i2c->status = SUNXI_I2C_XFER_STATUS_SHUTDOWN;
+	spin_unlock_irqrestore(&i2c->lock, flags);
+
+	if (i2c->result != SUNXI_I2C_XFER_RESULT_RUNNING) {
+		dev_info(i2c->dev, "xfer completed, shutdown i2c directly\n");
+		return;
 	}
 
-	sunxi_i2c_bus_disable(i2c);
+	timeout = wait_event_timeout(i2c->wait, i2c->result, i2c->adap.timeout);
+	if (timeout == 0)
+		dev_err(i2c->dev, "shutdown i2c timeout, should be reinitialized when used in new stage\n");
+
+	dev_info(i2c->dev, "shutdown i2c after waiting for the transfer to complete\n");
+
+	return;
 }
 
 #if IS_ENABLED(CONFIG_PM)
@@ -2645,7 +2657,7 @@ static int sunxi_i2c_suspend_noirq(struct device *dev)
 		sunxi_i2c_bus_disable(i2c);
 
 	if (i2c->no_suspend) {
-		dev_dbg(i2c->dev, "doesn't need to  suspend\n");
+		dev_dbg(i2c->dev, "doesn't need to suspend\n");
 		return 0;
 	}
 
@@ -2697,7 +2709,7 @@ static struct platform_driver sunxi_i2c_driver = {
 	.remove		= sunxi_i2c_remove,
 	.shutdown	= sunxi_i2c_shutdown,
 	.driver		= {
-		.name	= SUNXI_I2C_DEV_NAME,
+		.name	= "sunxi-i2c",
 		.owner	= THIS_MODULE,
 		.pm		= SUNXI_I2C_DEV_PM_OPS,
 		.of_match_table = sunxi_i2c_match,
@@ -2720,6 +2732,7 @@ module_exit(sunxi_i2c_adap_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_ALIAS("platform:i2c-sunxi");
-MODULE_VERSION("2.0.9");
+MODULE_VERSION("2.1.4");
 MODULE_DESCRIPTION("SUNXI I2C Bus Driver");
 MODULE_AUTHOR("pannan");
+MODULE_AUTHOR("shaosidi <shaosidi@allwinnertech.com>");

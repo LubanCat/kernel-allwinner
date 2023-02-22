@@ -13,45 +13,32 @@
  */
 #include <linux/platform_device.h>
 #include <linux/module.h>
+#include <linux/list.h>
+#include <linux/slab.h>
 #include "sunxi_rproc_boot.h"
 
-#define RPROC_TYPE_MAX		4	/* hifi4/hifi5/c906/e907 */
-static struct sunxi_rproc_priv rproc_privs[RPROC_TYPE_MAX];
+static LIST_HEAD(sunxi_rproc_priv_head);
 
 struct sunxi_rproc_priv *sunxi_rproc_priv_find(const char *name)
 {
-	int i;
-	int rproc_cnt = ARRAY_SIZE(rproc_privs);
+	struct sunxi_rproc_priv *rproc_priv, *rproc_tmp;
 
-	for (i = 0; i < rproc_cnt; i++) {
-		if (!strcmp(rproc_privs[i].name, name))
-			return &rproc_privs[i];
+	list_for_each_entry_safe(rproc_priv, rproc_tmp, &sunxi_rproc_priv_head, list) {
+		if (!strcmp(rproc_priv->name, name))
+			return rproc_priv;
 	}
-
 	return NULL;
 }
 EXPORT_SYMBOL(sunxi_rproc_priv_find);
-
-static struct sunxi_rproc_priv *sunxi_rproc_priv_find_idle(void)
-{
-	int i;
-	int rproc_cnt = ARRAY_SIZE(rproc_privs);
-
-	for (i = 0; i < rproc_cnt; i++) {
-		if (!rproc_privs[i].name)
-			return &rproc_privs[i];
-	}
-
-	return NULL;
-}
 
 int sunxi_rproc_priv_ops_register(const char *name, struct sunxi_rproc_ops *rproc_ops, void *priv)
 {
 	struct sunxi_rproc_priv *rproc_priv;
 
-	rproc_priv = sunxi_rproc_priv_find_idle();
+	rproc_priv = (struct sunxi_rproc_priv *)kmalloc(sizeof(*rproc_priv), GFP_KERNEL);
 	if (!rproc_priv)
-		return -EBUSY;
+		return -ENOMEM;
+	list_add(&rproc_priv->list, &sunxi_rproc_priv_head);
 
 	rproc_priv->name = name;
 	rproc_priv->ops = rproc_ops;
@@ -69,9 +56,8 @@ int sunxi_rproc_priv_ops_unregister(const char *name)
 	if (!rproc_priv)
 		return -EBUSY;
 
-	rproc_priv->name = NULL;
-	rproc_priv->ops = NULL;
-	rproc_priv->priv = NULL;
+	list_del(&rproc_priv->list);
+	kfree(rproc_priv);
 
 	return 0;
 }
@@ -112,7 +98,3 @@ int sunxi_rproc_priv_set_runstall(struct sunxi_rproc_priv *rproc_priv, u32 value
 	return rproc_priv->ops->set_runstall(rproc_priv, value);
 }
 EXPORT_SYMBOL(sunxi_rproc_priv_set_runstall);
-
-MODULE_DESCRIPTION("Allwinner sunxi rproc boot driver");
-MODULE_AUTHOR("xuminghui <xuminghui@allwinnertech.com>");
-MODULE_LICENSE("GPL v2");

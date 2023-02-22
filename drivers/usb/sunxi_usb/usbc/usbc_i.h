@@ -53,5 +53,12 @@ typedef struct __usbc_otg {
 #define SUNXI_USB_PHY_EFUSE_USB0TX      0x1C00000   //bit22-24
 #define SUNXI_USB_PHY_EFUSE_USB1TX		0xE000000   //bit25-27
 
+/* PHY RANGE: bit field */
+#define PHY_RANGE_MODE_MASK			0x1000		//bit12, mod_type
+#define PHY_RANGE_COMM_MASK			0xE00		//bit11:9, common_data
+#define PHY_RANGE_TRAN_MASK			0x1C0		//bit8:6, trancevie_data
+#define PHY_RANGE_PREE_MASK			0x30		//bit5:4, preemphasis_data
+#define PHY_RANGE_RESI_MASK			0xF		//bit3:0, resistance_data
+
 #endif /* __USBC_I_H__ */
 

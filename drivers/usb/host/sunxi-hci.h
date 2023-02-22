@@ -193,6 +193,7 @@ extern int usb_disabled(void);
 
 #define  SUNXI_USB_HCI_DEBUG
 
+#define  KEY_USB_DRVVBUS_EN_GPIO        "usb_drvvbus_en_gpio"
 #define  KEY_USB_WAKEUP_SUSPEND         "usb_wakeup_suspend"
 #define  KEY_USB_HSIC_USBED             "usb_hsic_used"
 #define  KEY_USB_HSIC_CTRL              "usb_hsic_ctrl"
@@ -281,6 +282,13 @@ extern int usb_disabled(void);
 #define SUNXI_HCI_PHY_EFUSE_USB0TX		0x1C00000	//bit22-24
 #define SUNXI_HCI_PHY_EFUSE_USB1TX		0xE000000	//bit25-27
 
+/* PHY RANGE: bit field */
+#define PHY_RANGE_MODE_MASK			0x1000		//bit12, mod_type
+#define PHY_RANGE_COMM_MASK			0xE00		//bit11:9, common_data
+#define PHY_RANGE_TRAN_MASK			0x1C0		//bit8:6, trancevie_data
+#define PHY_RANGE_PREE_MASK			0x30		//bit5:4, preemphasis_data
+#define PHY_RANGE_RESI_MASK			0xF		//bit3:0, resistance_data
+
 #if defined(CONFIG_FPGA_V4_PLATFORM) || defined(CONFIG_FPGA_V7_PLATFORM)
 #define SUNXI_USB_FPGA
 #endif
@@ -298,6 +306,11 @@ enum usb_drv_vbus_type {
 	USB_DRV_VBUS_TYPE_NULL = 0,
 	USB_DRV_VBUS_TYPE_GIPO,
 	USB_DRV_VBUS_TYPE_AXP,
+};
+
+enum usb_drvvbus_en_type {
+	USB_DRVVBUS_EN_TYPE_NULL = 0,
+	USB_DRVVBUS_EN_TYPE_GPIO,
 };
 
 /* 0: device only; 1: host only; 2: otg */
@@ -391,14 +404,18 @@ struct sunxi_hci_hcd {
 	__u32 clk_is_open;                      /* is usb clock open */
 
 	struct gpio_config drv_vbus_gpio_set;
+	struct gpio_config drvvbus_en_gpio_set;
 
 	const char  *regulator_io;
 	const char  *used_status;
 	int   regulator_value;
 	struct regulator *regulator_io_hdle;
 	enum usb_drv_vbus_type drv_vbus_type;
+	enum usb_drvvbus_en_type drvvbus_en_type;
+	const char *drvvbus_en_name;
 	const char *drv_vbus_name;
 	const char *det_vbus_name;
+	u32 drvvbus_en_gpio_valid;
 	u32 usb_restrict_valid;
 	__u8 power_flag;                        /* flag. power on or not */
 	struct regulator *supply;
@@ -480,10 +497,8 @@ void sunxi_hci_set_rc_clk(struct sunxi_hci_hcd *sunxi_hci, int is_on);
 void sunxi_hci_set_standby_irq(struct sunxi_hci_hcd *sunxi_hci, int is_on);
 void sunxi_hci_clean_standby_irq(struct sunxi_hci_hcd *sunxi_hci);
 #endif
-int usb_new_phyx_tp_write(struct sunxi_hci_hcd *sunxi_hci,
-		int addr, int data, int len);
-int usb_new_phyx_tp_read(struct sunxi_hci_hcd *sunxi_hci,
-		int adddr, int len);
+void usb_new_phyx_write(struct sunxi_hci_hcd *sunxi_hci, u32 data);
+u32 usb_new_phyx_read(struct sunxi_hci_hcd *sunxi_hci);
 #if IS_ENABLED(CONFIG_ARCH_SUN50IW10)
 void sunxi_hci_common_set_rc_clk(struct sunxi_hci_hcd *sunxi_hci,
 					int is_on);

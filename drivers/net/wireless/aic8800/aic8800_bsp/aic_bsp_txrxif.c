@@ -22,6 +22,7 @@
 int aicwf_bus_init(uint bus_hdrlen, struct device *dev)
 {
 	int ret = -ENOMEM;
+	int errnum = 0;
 	struct aicwf_bus *bus_if;
 
 	if (!dev) {
@@ -42,14 +43,16 @@ int aicwf_bus_init(uint bus_hdrlen, struct device *dev)
 	bus_if->busrx_thread = kthread_run(aicwf_busrx_thread, (void *)bus_if->bus_priv.dev->rx_priv, "aicwf_busrx_thread");
 
 	if (IS_ERR(bus_if->bustx_thread)) {
+		errnum = PTR_ERR(bus_if->bustx_thread);
 		bus_if->bustx_thread  = NULL;
-		bsp_err("aicwf_bustx_thread run fail\n");
+		bsp_err("aicwf_bustx_thread run fail, errnum is %d\n", errnum);
 		goto fail;
 	}
 
 	if (IS_ERR(bus_if->busrx_thread)) {
+		errnum = PTR_ERR(bus_if->busrx_thread);
 		bus_if->busrx_thread  = NULL;
-		bsp_err("aicwf_bustx_thread run fail\n");
+		bsp_err("aicwf_busrx_thread run fail, errnum is %d\n", errnum);
 		goto fail;
 	}
 
@@ -80,7 +83,7 @@ void aicwf_bus_deinit(struct device *dev)
 		bus_if->cmd_buf = NULL;
 	}
 
-	if (bus_if->bustx_thread) {
+	if (!IS_ERR_OR_NULL(bus_if->bustx_thread)) {
 		complete_all(&bus_if->bustx_trgg);
 		kthread_stop(bus_if->bustx_thread);
 		bus_if->bustx_thread = NULL;
@@ -280,7 +283,7 @@ static void aicwf_recvframe_queue_deinit(struct list_head *q)
 
 void aicwf_rx_deinit(struct aicwf_rx_priv *rx_priv)
 {
-	if (rx_priv->aicdev->bus_if->busrx_thread) {
+	if (!IS_ERR_OR_NULL(rx_priv->aicdev->bus_if->busrx_thread)) {
 		complete_all(&rx_priv->aicdev->bus_if->busrx_trgg);
 		kthread_stop(rx_priv->aicdev->bus_if->busrx_thread);
 		rx_priv->aicdev->bus_if->busrx_thread = NULL;

@@ -8,6 +8,7 @@
  */
 
 #include "dev_disp.h"
+#include <linux/ion.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/version.h>
@@ -59,6 +60,43 @@ static int bootlogo_sz;
 
 #define FBHANDTOID(handle)  ((handle) - 100)
 #define FBIDTOHAND(ID)  ((ID) + 100)
+
+#if defined(CONFIG_ION)
+static int sunxi_ion_dma_buf_end_cpu_access(struct dma_buf *dmabuf)
+{
+	struct ion_buffer *buffer = dmabuf->priv;
+	struct ion_dma_buf_attachment *a;
+
+	mutex_lock(&buffer->lock);
+	list_for_each_entry(a, &buffer->attachments, list) {
+		if (!a->mapped)
+			continue;
+		dma_sync_sg_for_device(a->dev, a->table->sgl,
+				       a->table->orig_nents, DMA_BIDIRECTIONAL);
+	}
+	mutex_unlock(&buffer->lock);
+
+	return 0;
+}
+
+static int sunxi_ion_dma_buf_begin_cpu_access(struct dma_buf *dmabuf)
+{
+	struct ion_buffer *buffer = dmabuf->priv;
+	struct ion_dma_buf_attachment *a;
+
+	mutex_lock(&buffer->lock);
+
+	list_for_each_entry(a, &buffer->attachments, list) {
+		if (!a->mapped)
+			continue;
+		dma_sync_sg_for_cpu(a->dev, a->table->sgl,
+				    a->table->orig_nents, DMA_BIDIRECTIONAL);
+	}
+
+	mutex_unlock(&buffer->lock);
+	return 0;
+}
+#endif
 
 static struct __fb_addr_para g_fb_addr;
 
@@ -1522,10 +1560,16 @@ static int Fb_copy_boot_fb(u32 sel, struct fb_info *info)
 
 	src_cp_btyes = src_width * src_bpp >> 3;
 	src_addr_e = src_addr_b + src_stride * src_height;
+#if defined(CONFIG_ION)
+	sunxi_ion_dma_buf_begin_cpu_access(g_fbi.mem[info->node]->p_item->dmabuf);
+#endif
 	for (; src_addr_b != src_addr_e; src_addr_b += src_stride) {
 		memcpy((void *)dst_addr, (void *)src_addr_b, src_cp_btyes);
 		dst_addr += dst_stride;
 	}
+#if defined(CONFIG_ION)
+	sunxi_ion_dma_buf_end_cpu_access(g_fbi.mem[info->node]->p_item->dmabuf);
+#endif
 	Fb_unmap_kernel(src_addr);
 
 	bootlogo_addr = (unsigned long)src_phy_addr;

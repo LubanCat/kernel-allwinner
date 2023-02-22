@@ -16,11 +16,12 @@
  */
 
 // TODO: remove DEBUG
-#define DEBUG
+//#define DEBUG
 
 #define pr_fmt(fmt)	"[RPBUF](%s:%d) " fmt, __func__, __LINE__
 
 #include <linux/kernel.h>
+#include <linux/time.h>
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/mutex.h>
@@ -38,6 +39,118 @@ typedef int (*rpbuf_service_command_handler_t)(struct rpbuf_service *service,
 
 static LIST_HEAD(__rpbuf_links);
 static DEFINE_MUTEX(__rpbuf_links_lock);
+
+static void rpbuf_reset_controller(struct rpbuf_controller *controller);
+
+#ifdef CONFIG_RPBUF_MEASURE_TIME
+
+#define HTIMER_REG_SIZE                (3 * 4)
+#define HTMR_CTRL_REG                  (htimer_reg_base + 0x00)
+#define HTMR_INIV_VALUE_REG            (htimer_reg_base + 0x04)
+#define HTMR_CUR_VALUE_REG             (htimer_reg_base + 0x08)
+
+static uint32_t htimer_inited = 0;
+static uint32_t htimer_refs = 0;
+static void *htimer_reg_base;
+
+uint32_t trace_rpbuf_get_time(void)
+{
+	uint32_t time;
+
+	if (htimer_inited) {
+		/* timer clk is 3MHz */
+		time = (0xffffffff - readl(HTMR_CUR_VALUE_REG)) / 3;
+	} else {
+		time = 0;
+	}
+
+	return time;
+}
+
+void put_trace_rpbuf_time(struct rpbuf_buffer *buffer, int idx, uint32_t time)
+{
+	uint32_t *va;
+
+	va = rpbuf_buffer_va(buffer) + rpbuf_buffer_len(buffer);
+
+	va[idx] = time;
+}
+
+void trace_rpbuf_time(struct rpbuf_buffer *buffer, int idx)
+{
+	uint32_t *va;
+
+	va = rpbuf_buffer_va(buffer) + rpbuf_buffer_len(buffer);
+
+	va[idx] = trace_rpbuf_get_time();
+}
+
+void dump_rpbuf_time(struct rpbuf_buffer *buffer)
+{
+	uint32_t *va;
+	uint32_t time;
+
+	va = rpbuf_buffer_va(buffer) + rpbuf_buffer_len(buffer);
+
+	pr_info(" %s transmit time:\n", buffer->name);
+
+	time = va[RPBUF_TRACE_START];
+	pr_info("\t>start      : 0 ms [%u.%u ms]\n", time / 1000, time % 1000);
+
+	time = va[RPBUF_TRACE_FLUSH] - va[RPBUF_TRACE_START];
+	pr_info("\t>flush cache: %u us\n", time);
+
+	time = va[RPBUF_TRACE_NOTIFY] - va[RPBUF_TRACE_START];
+	pr_info("\t>send       : %u us\n", time);
+
+	time = va[RPBUF_TRACE_WAIT_ACK] - va[RPBUF_TRACE_START];
+	pr_info("\t>wait       : %u us\n", time);
+
+	if (buffer->flags & BUFFER_SYNC_TRANSMIT) {
+		time = va[RPBUF_TRACE_R_NOTIFY] - va[RPBUF_TRACE_START];
+		pr_info("\t\t<recv      : %u us\n", time);
+
+		time = va[RPBUF_TRACE_R_S_CB] - va[RPBUF_TRACE_START];
+		pr_info("\t\t<call cb   : %u us\n", time);
+
+		time = va[RPBUF_TRACE_R_S_NOTIFY] - va[RPBUF_TRACE_START];
+		pr_info("\t\t<send ack  : %u us\n", time);
+
+		time = va[RPBUF_TRACE_R_FINISH] - va[RPBUF_TRACE_START];
+		pr_info("\t\t<finish    : %u us\n", time);
+	}
+	time = va[RPBUF_TRACE_END] - va[RPBUF_TRACE_START];
+	pr_info("\t>end        : %u us\n",  time);
+	if (buffer->flags & BUFFER_SYNC_TRANSMIT) {
+		uint32_t total = va[RPBUF_TRACE_END] - va[RPBUF_TRACE_START];
+		uint32_t callback = va[RPBUF_TRACE_R_S_NOTIFY] - va[RPBUF_TRACE_R_S_CB];
+		uint32_t flush = va[RPBUF_TRACE_NOTIFY] - va[RPBUF_TRACE_FLUSH];
+
+		pr_info("\ttotal    : %u us\n", total);
+		pr_info("\tsys      : %u us\n", total - callback - flush);
+		pr_info("\tcb       : %u us\n", callback);
+		pr_info("\tflush    : %u us\n", flush);
+	} else {
+		uint32_t total = va[RPBUF_TRACE_END] - va[RPBUF_TRACE_START];
+		uint32_t flush = va[RPBUF_TRACE_NOTIFY] - va[RPBUF_TRACE_FLUSH];
+
+		pr_info("\ttotal    : %u us\n", total);
+		pr_info("\tsys      : %u us\n", total - flush);
+		pr_info("\tflush    : %u us\n", flush);
+	}
+}
+#else
+uint32_t trace_rpbuf_get_time(void)
+{
+	return 0;
+}
+
+void put_trace_rpbuf_time(struct rpbuf_buffer *buffer, int idx, uint32_t time) { }
+
+void trace_rpbuf_time(struct rpbuf_buffer *buffer, int idx) { }
+
+void dump_rpbuf_time(struct rpbuf_buffer *buffer) { }
+#endif
 
 /* Remember to use __rpbuf_links_lock outside to protect this function */
 static inline struct rpbuf_link *rpbuf_find_link(void *token)
@@ -94,6 +207,9 @@ static struct rpbuf_buffer *rpbuf_alloc_buffer_instance(struct device *dev,
 	strncpy(buffer->name, name, RPBUF_NAME_SIZE);
 
 	buffer->len = len;
+	init_waitqueue_head(&buffer->wait);
+	buffer->state = BUFFER_NOMAL;
+	buffer->flags = 0;
 
 	return buffer;
 
@@ -138,14 +254,25 @@ err_out:
 static int rpbuf_alloc_buffer_payload_memory(struct rpbuf_controller *controller,
 					     struct rpbuf_buffer *buffer)
 {
+	int ret;
+
+#ifdef CONFIG_RPBUF_MEASURE_TIME
+	buffer->len += RPBUF_MEASURE_TIME_RESERVED;
+#endif
+
 	if (buffer->ops && buffer->ops->alloc_payload_memory)
-		return buffer->ops->alloc_payload_memory(buffer, buffer->priv);
-
-	if (controller->ops && controller->ops->alloc_payload_memory)
-		return controller->ops->alloc_payload_memory(controller, buffer,
+		ret = buffer->ops->alloc_payload_memory(buffer, buffer->priv);
+	else if (controller->ops && controller->ops->alloc_payload_memory)
+		ret = controller->ops->alloc_payload_memory(controller, buffer,
 							     controller->priv);
+	else
+		ret = rpbuf_alloc_buffer_payload_memory_default(controller, buffer);
 
-	return rpbuf_alloc_buffer_payload_memory_default(controller, buffer);
+#ifdef CONFIG_RPBUF_MEASURE_TIME
+	buffer->len -= RPBUF_MEASURE_TIME_RESERVED;
+#endif
+
+	return ret;
 }
 
 static void rpbuf_free_buffer_payload_memory_default(struct rpbuf_controller *controller,
@@ -166,6 +293,7 @@ static void rpbuf_free_buffer_payload_memory_default(struct rpbuf_controller *co
 static void rpbuf_free_buffer_payload_memory(struct rpbuf_controller *controller,
 					     struct rpbuf_buffer *buffer)
 {
+
 	if (buffer->ops && buffer->ops->free_payload_memory)
 		return buffer->ops->free_payload_memory(buffer, buffer->priv);
 
@@ -332,6 +460,10 @@ void rpbuf_unregister_service(struct rpbuf_service *service)
 
 	pr_devel("unregister service 0x%px\n", service);
 
+	/* we need to reset all connections, when unregister service */
+	if (link->controller)
+		rpbuf_reset_controller(link->controller);
+
 	link->service = NULL;
 	service->link = NULL;
 	link->ref_cnt--;
@@ -412,6 +544,27 @@ void rpbuf_destroy_controller(struct rpbuf_controller *controller)
 }
 EXPORT_SYMBOL(rpbuf_destroy_controller);
 
+static void rpbuf_reset_controller(struct rpbuf_controller *controller)
+{
+	struct rpbuf_buffer *buffer, *tmp;
+	int id;
+
+	idr_for_each_entry(&controller->buffers, buffer, id) {
+		idr_remove(&controller->buffers, id);
+		list_add_tail(&buffer->dummy_list, &controller->local_dummy_buffers);
+		dev_dbg(controller->dev,
+			"buffer \"%s\" (id:%d): buffers -> local_dummy_buffers\n",
+			buffer->name, id);
+	}
+
+	list_for_each_entry_safe(buffer, tmp, &controller->remote_dummy_buffers, dummy_list) {
+		list_del(&buffer->dummy_list);
+		dev_dbg(controller->dev, "buffer \"%s\": remote_dummy_buffers -> NULL\n",
+			buffer->name);
+		rpbuf_free_buffer_instance(controller->dev, buffer);
+	}
+}
+
 int rpbuf_register_controller(struct rpbuf_controller *controller,
 			      void *token, enum rpbuf_role role)
 {
@@ -425,6 +578,32 @@ int rpbuf_register_controller(struct rpbuf_controller *controller,
 		ret = -EINVAL;
 		goto out;
 	}
+
+#ifdef CONFIG_RPBUF_MEASURE_TIME
+	htimer_refs++;
+
+	if (!htimer_inited) {
+		htimer_inited = 1;
+		htimer_reg_base = ioremap(CONFIG_RPBUF_MEASURE_TIMER_BASE, HTIMER_REG_SIZE);
+		if (!htimer_reg_base) {
+			pr_err("init htimer failed\n");
+			ret = -ENOMEM;
+			goto out;
+		}
+		/* disable timer */
+		writel(0, HTMR_CTRL_REG);
+		/* set interval value */
+		writel(0xffffffff, HTMR_INIV_VALUE_REG);
+		/* set clk source = OSC(24M) / 8 = 3MHz */
+		writel(0x34, HTMR_CTRL_REG);
+		/* set reload bit */
+		writel(readl(HTMR_CTRL_REG) | (1 << 1), HTMR_CTRL_REG);
+		/*wait bit clear */
+		while((readl(HTMR_CTRL_REG) >> 1) & 1);
+		/* enable timer */
+		writel(readl(HTMR_CTRL_REG) | (1 << 0), HTMR_CTRL_REG);
+	}
+#endif
 
 	pr_devel("register controller 0x%px (token: 0x%px)\n", controller, token);
 
@@ -476,6 +655,16 @@ void rpbuf_unregister_controller(struct rpbuf_controller *controller)
 	unsigned long flags;
 
 	mutex_lock(&__rpbuf_links_lock);
+
+#ifdef CONFIG_RPBUF_MEASURE_TIME
+	htimer_refs--;
+	if (!htimer_refs) {
+		/* disable timer */
+		writel(0, HTMR_CTRL_REG);
+		iounmap(htimer_reg_base);
+		htimer_inited = 0;
+	}
+#endif
 
 	mutex_lock(&link->controller_lock);
 	spin_lock_irqsave(&link->lock, flags);
@@ -532,6 +721,7 @@ static const int rpbuf_service_message_content_len[RPBUF_SERVICE_CMD_MAX] = {
 	sizeof(struct rpbuf_service_content_buffer_created),
 	sizeof(struct rpbuf_service_content_buffer_destroyed),
 	sizeof(struct rpbuf_service_content_buffer_transmitted),
+	sizeof(struct rpbuf_service_content_buffer_ack),
 };
 
 /*
@@ -634,6 +824,56 @@ static int rpbuf_notify_by_link(struct rpbuf_link *link,
 out:
 	mutex_unlock(&link->service_lock);
 	return ret;
+}
+
+static int rpbuf_notify_remotebuffer_complete(struct rpbuf_controller *controller,
+				struct rpbuf_buffer *buffer)
+{
+	int ret;
+	int msg_len;
+	struct rpbuf_link *link;
+	struct rpbuf_service *service;
+	struct rpbuf_service_content_buffer_ack content;
+	u8 msg[RPBUF_SERVICE_MESSAGE_LENGTH_MAX];
+
+	link = controller->link;
+	service = link->service;
+
+	content.id = buffer->id;
+	content.timediff = 0;
+
+	ret = rpbuf_compose_service_message(msg, RPBUF_SERVICE_CMD_BUFFER_ACK, &content);
+	if (ret < 0) {
+		dev_err(controller->dev, "failed to generate rpbuf service message\n");
+		return ret;
+	}
+	msg_len = ret;
+
+	if (!service->ops || !service->ops->notify) {
+		dev_err(service->dev, "service has not valid notify operation\n");
+		return -EINVAL;
+	}
+	ret = service->ops->notify(msg, msg_len, service->priv);
+	if (ret < 0) {
+		dev_err(service->dev, "notify error: %d\n", ret);
+		return ret;
+	}
+
+	return 0;
+}
+
+static int rpbuf_wait_for_remotebuffer_complete(struct rpbuf_controller *controller,
+				struct rpbuf_buffer *buffer)
+{
+	struct rpbuf_link *link = controller->link;
+
+	mutex_lock(&link->controller_lock);
+	buffer->state = BUFFER_WAIT;
+	mutex_unlock(&link->controller_lock);
+
+	if (wait_event_interruptible(buffer->wait, buffer->state != BUFFER_WAIT))
+			return -ERESTARTSYS;
+	return 0;
 }
 
 static int rpbuf_service_command_buffer_created_handler(struct rpbuf_service *service,
@@ -847,7 +1087,7 @@ static int rpbuf_service_command_buffer_destroyed_handler(struct rpbuf_service *
 		 */
 		list_del(&buffer->dummy_list);
 
-		dev_dbg(controller->dev, "buffer \"%s\": remote_dummy_buffers -> NULL\n",
+		dev_info(controller->dev, "buffer \"%s\": remote_dummy_buffers -> NULL\n",
 			buffer->name);
 
 		/*
@@ -866,7 +1106,7 @@ static int rpbuf_service_command_buffer_destroyed_handler(struct rpbuf_service *
 		buffer = idr_remove(&controller->buffers, cont->id);
 		if (buffer) {
 			list_add_tail(&buffer->dummy_list, &controller->local_dummy_buffers);
-			dev_dbg(controller->dev,
+			dev_info(controller->dev,
 				"buffer \"%s\" (id:%d): buffers -> local_dummy_buffers\n",
 				buffer->name, cont->id);
 		} else {
@@ -899,6 +1139,7 @@ static int rpbuf_service_command_buffer_transmitted_handler(struct rpbuf_service
 	unsigned long flags;
 	struct rpbuf_service_content_buffer_transmitted *cont = content;
 	struct rpbuf_buffer *buffer;
+	uint32_t timestamp = trace_rpbuf_get_time();
 
 	mutex_lock(&link->controller_lock);
 
@@ -921,14 +1162,86 @@ static int rpbuf_service_command_buffer_transmitted_handler(struct rpbuf_service
 		goto err_out;
 	}
 
+	put_trace_rpbuf_time(buffer, RPBUF_TRACE_R_NOTIFY, timestamp);
+
 	dev_dbg(controller->dev, "buffer \"%s\" (id:%d) received from remote\n",
 		buffer->name, buffer->id);
 
 	mutex_unlock(&link->controller_lock);
 
+	trace_rpbuf_time(buffer, RPBUF_TRACE_R_S_CB);
+
 	if (buffer->cbs && buffer->cbs->rx_cb)
-		return buffer->cbs->rx_cb(buffer, buffer->va + cont->offset,
+		buffer->cbs->rx_cb(buffer, buffer->va + cont->offset,
 					  cont->data_len, buffer->priv);
+
+	trace_rpbuf_time(buffer, RPBUF_TRACE_R_S_NOTIFY);
+
+	/* tell the remote buffer that we received data */
+	if ((cont->flags & BUFFER_SYNC_TRANSMIT)) {
+		ret = rpbuf_notify_remotebuffer_complete(controller, buffer);
+		if (ret < 0) {
+			dev_warn(controller->dev, "buffer \"%s\" (id:%d) notify remote failed\n",
+							buffer->name, buffer->id);
+			ret = -EFAULT;
+			goto err_out;
+		}
+	}
+	trace_rpbuf_time(buffer, RPBUF_TRACE_R_FINISH);
+
+	return 0;
+
+err_out:
+	return ret;
+}
+
+static int rpbuf_service_command_buffer_ack_handler(struct rpbuf_service *service,
+							    enum rpbuf_service_command cmd,
+							    void *content)
+{
+	int ret;
+	struct rpbuf_link *link = service->link;
+	struct rpbuf_controller *controller;
+	unsigned long flags;
+	struct rpbuf_service_content_buffer_ack *cont = content;
+	struct rpbuf_buffer *buffer;
+
+	mutex_lock(&link->controller_lock);
+
+	spin_lock_irqsave(&link->lock, flags);
+	controller = link->controller;
+	if (!controller) {
+		dev_err(service->dev, "service 0x%px not linked with controller\n", service);
+		spin_unlock_irqrestore(&link->lock, flags);
+		mutex_unlock(&link->controller_lock);
+		ret = -ENOENT;
+		goto err_out;
+	}
+	spin_unlock_irqrestore(&link->lock, flags);
+
+	buffer = idr_find(&controller->buffers, cont->id);
+	if (!buffer) {
+		dev_warn(controller->dev, "no buffer with id %d in local\n", cont->id);
+		mutex_unlock(&link->controller_lock);
+		ret = -ENOENT;
+		goto err_out;
+	}
+
+	if (buffer->state != BUFFER_WAIT) {
+		dev_warn(controller->dev, "invalid buffer(%d) state\n", cont->id);
+		mutex_unlock(&link->controller_lock);
+		ret = -EINVAL;
+		goto err_out;
+	}
+
+	buffer->state = BUFFER_NOMAL;
+
+	dev_dbg(controller->dev, "buffer \"%s\" (id:%d) ACK from remote\n",
+		buffer->name, buffer->id);
+
+	mutex_unlock(&link->controller_lock);
+
+	wake_up_interruptible(&buffer->wait);
 
 	return 0;
 
@@ -942,6 +1255,7 @@ rpbuf_service_command_handlers[RPBUF_SERVICE_CMD_MAX] = {
 	rpbuf_service_command_buffer_created_handler,
 	rpbuf_service_command_buffer_destroyed_handler,
 	rpbuf_service_command_buffer_transmitted_handler,
+	rpbuf_service_command_buffer_ack_handler,
 };
 
 int rpbuf_service_get_notification(struct rpbuf_service *service, void *msg, int msg_len)
@@ -1053,7 +1367,7 @@ static int rpbuf_free_buffer_internal(struct rpbuf_buffer *buffer, int do_notify
 
 		list_del(&buffer->dummy_list);
 
-		dev_dbg(dev, "buffer \"%s\": local_dummy_buffers -> NULL\n",
+		dev_info(dev, "buffer \"%s\": local_dummy_buffers -> NULL\n",
 			buffer->name);
 	} else {
 		/*
@@ -1115,7 +1429,7 @@ static int rpbuf_free_buffer_internal(struct rpbuf_buffer *buffer, int do_notify
 			list_add_tail(&dummy_buffer->dummy_list,
 				      &controller->remote_dummy_buffers);
 
-			dev_dbg(dev, "buffer \"%s\" (id:%d): buffers -> remote_dummy_buffers\n",
+			dev_info(dev, "buffer \"%s\" (id:%d): buffers -> remote_dummy_buffers\n",
 				buffer->name, buffer->id);
 		}
 	}
@@ -1243,7 +1557,7 @@ struct rpbuf_buffer *rpbuf_alloc_buffer(struct rpbuf_controller *controller,
 		list_del(&dummy_buffer->dummy_list);
 		rpbuf_free_buffer_instance(dev, dummy_buffer);
 
-		dev_dbg(dev, "buffer \"%s\" (id:%d): remote_dummy_buffers -> buffers\n",
+		dev_info(dev, "buffer \"%s\" (id:%d): remote_dummy_buffers -> buffers\n",
 			buffer->name, buffer->id);
 		is_available = 1;
 	} else {
@@ -1252,7 +1566,7 @@ struct rpbuf_buffer *rpbuf_alloc_buffer(struct rpbuf_controller *controller,
 		 * waiting for remote message to update it.
 		 */
 		list_add_tail(&buffer->dummy_list, &controller->local_dummy_buffers);
-		dev_dbg(dev, "buffer \"%s\": NULL -> local_dummy_buffers\n",
+		dev_info(dev, "buffer \"%s\": NULL -> local_dummy_buffers\n",
 			buffer->name);
 	}
 
@@ -1300,6 +1614,20 @@ int rpbuf_free_buffer(struct rpbuf_buffer *buffer)
 	return rpbuf_free_buffer_internal(buffer, 1);
 }
 EXPORT_SYMBOL(rpbuf_free_buffer);
+
+int rpbuf_buffer_set_sync(struct rpbuf_buffer *buffer, bool sync)
+{
+	uint32_t flags = buffer->flags;
+
+	if (sync)
+		flags |= BUFFER_SYNC_TRANSMIT;
+	else
+		flags &= ~(BUFFER_SYNC_TRANSMIT);
+
+	buffer->flags = flags;
+
+	return 0;
+}
 
 int rpbuf_buffer_is_available(struct rpbuf_buffer *buffer)
 {
@@ -1350,6 +1678,7 @@ int rpbuf_transmit_buffer(struct rpbuf_buffer *buffer,
 	link = controller->link;
 	dev = controller->dev;
 
+	trace_rpbuf_time(buffer, RPBUF_TRACE_START);
 	/*
 	 * Remove restriction of the range of
 	 * offset and data_len, to allow more
@@ -1366,11 +1695,16 @@ int rpbuf_transmit_buffer(struct rpbuf_buffer *buffer,
 	content.id = buffer->id;
 	content.offset = offset;
 	content.data_len = data_len;
+	content.flags = buffer->flags;
 
 	if (!rpbuf_buffer_is_available(buffer)) {
 		dev_err(dev, "buffer not available\n");
 		return -EACCES;
 	}
+
+	/* buffer is non-cacheable map */
+	trace_rpbuf_time(buffer, RPBUF_TRACE_FLUSH);
+	trace_rpbuf_time(buffer, RPBUF_TRACE_NOTIFY);
 
 	ret = rpbuf_notify_by_link(link, RPBUF_SERVICE_CMD_BUFFER_TRANSMITTED,
 				   (void *)&content);
@@ -1378,6 +1712,21 @@ int rpbuf_transmit_buffer(struct rpbuf_buffer *buffer,
 		dev_err(dev, "rpbuf_notify_by_link BUFFER_TRANSMITTED failed: %d\n", ret);
 		return ret;
 	}
+
+	trace_rpbuf_time(buffer, RPBUF_TRACE_WAIT_ACK);
+
+	if ((buffer->flags & BUFFER_SYNC_TRANSMIT)) {
+		ret = rpbuf_wait_for_remotebuffer_complete(controller, buffer);
+		if (ret < 0) {
+			dev_err(dev, "rpbuf_wait_for_remotebuffer_complete BUFFER_ACK failed: %d\n", ret);
+			return ret;
+		}
+	}
+
+	trace_rpbuf_time(buffer, RPBUF_TRACE_END);
+#ifdef CONFIG_RPBUF_DUMP_TIME_INFO
+	dump_rpbuf_time(buffer);
+#endif
 
 	return 0;
 }

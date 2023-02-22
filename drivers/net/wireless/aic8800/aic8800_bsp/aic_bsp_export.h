@@ -17,6 +17,29 @@ enum skb_buff_id {
 	AIC_RESV_MEM_TXDATA,
 };
 
+enum AIC_PRODUCT_ID {
+	PRODUCT_ID_AIC8800D = 0,
+	PRODUCT_ID_AIC8800DC,
+	PRODUCT_ID_AIC8800DW,
+	PRODUCT_ID_AIC8800D80
+};
+
+enum aicbsp_cpmode_type {
+	AICBSP_CPMODE_WORK,
+	AICBSP_CPMODE_TEST,
+	AICBSP_CPMODE_MAX,
+};
+
+struct device_match_entry {
+	u16 vid;
+	u16 pid;
+	u16 chipid;
+	char *name;
+	u16 rev;
+	u16 subrev;
+	u16 mcuid;
+};
+
 struct skb_buff_pool {
 	uint32_t id;
 	uint32_t size;
@@ -30,6 +53,8 @@ struct aicbsp_feature_t {
 	uint32_t sdio_clock;
 	uint8_t  sdio_phase;
 	bool     fwlog_en;
+	struct device_match_entry *chipinfo;
+	uint8_t  cpmode;
 };
 
 int aicbsp_set_subsys(int, int);

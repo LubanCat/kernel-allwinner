@@ -75,20 +75,11 @@ enum spi_mode_type {
 
 #if IS_ENABLED(CONFIG_DMA_ENGINE)
 
-#define SPI_MAX_PAGES	100
 enum spi_dma_dir {
 	SPI_DMA_RWNULL,
 	SPI_DMA_WDEV = DMA_TO_DEVICE,
 	SPI_DMA_RDEV = DMA_FROM_DEVICE,
 };
-
-typedef struct {
-	enum spi_dma_dir dir;
-	struct dma_chan *chan;
-	int nents;
-	struct scatterlist sg[SPI_MAX_PAGES];
-	struct page *pages[SPI_MAX_PAGES];
-} spi_dma_info_t;
 
 u64 sunxi_spi_dma_mask = DMA_BIT_MASK(32);
 
@@ -99,10 +90,7 @@ struct sunxi_spi {
 	#define SPI_SUSPND (1<<1)
 	#define SPI_BUSY   (1<<2)
 
-#if IS_ENABLED(CONFIG_DMA_ENGINE)
-	spi_dma_info_t dma_rx;
-	spi_dma_info_t dma_tx;
-#endif
+	bool use_dma;
 
 	struct platform_device *pdev;
 	struct spi_master *master;/* kzalloc */
@@ -932,6 +920,14 @@ static int spi_regulator_disable(struct sunxi_spi_platform_data *pdata)
 	return 0;
 }
 
+static bool sunxi_spi_can_dma(struct spi_master *master, struct spi_device *spi,
+				 struct spi_transfer *xfer)
+{
+	struct sunxi_spi *sspi = spi_master_get_devdata(spi->master);
+
+	return (sspi->use_dma && xfer->len > BULK_DATA_BOUNDARY);
+}
+
 #if IS_ENABLED(CONFIG_DMA_ENGINE)
 
 /* ------------------------------- dma operation start----------------------- */
@@ -968,93 +964,50 @@ static void sunxi_spi_dma_cb_tx(void *data)
 	spin_unlock_irqrestore(&sspi->lock, flags);
 }
 
-static int sunxi_spi_dmg_sg_cnt(void *addr, int len)
+/* request dma channel */
+static int sunxi_spi_request_dma(struct spi_master *master)
 {
-	int npages = 0;
-	char *bufp = (char *)addr;
-	int mapbytes = 0;
-	int bytesleft = len;
+	struct device *dev = &master->dev;
+	int ret = 0;
 
-	while (bytesleft > 0) {
-		if (bytesleft < (PAGE_SIZE - offset_in_page(bufp)))
-			mapbytes = bytesleft;
-		else
-			mapbytes = PAGE_SIZE - offset_in_page(bufp);
-
-		npages++;
-		bufp += mapbytes;
-		bytesleft -= mapbytes;
-	}
-	return npages;
-}
-
-static int sunxi_spi_dma_init_sg(spi_dma_info_t *info, void *addr,
-				 int len)
-{
-	int i;
-	int npages = 0;
-	void *bufp = addr;
-	int mapbytes = 0;
-	int bytesleft = len;
-
-	npages = sunxi_spi_dmg_sg_cnt(addr, len);
-	WARN_ON(npages == 0);
-	dprintk(DEBUG_INFO, "npages = %d, len = %d\n", npages, len);
-	if (npages > SPI_MAX_PAGES)
-		npages = SPI_MAX_PAGES;
-
-	sg_init_table(info->sg, npages);
-	for (i = 0; i < npages; i++) {
-		/* If there are less bytes left than what fits
-		 * in the current page (plus page alignment offset)
-		 * we just feed in this, else we stuff in as much
-		 * as we can.
-		 */
-		if (bytesleft < (PAGE_SIZE - offset_in_page(bufp)))
-			mapbytes = bytesleft;
-		else
-			mapbytes = PAGE_SIZE - offset_in_page(bufp);
-
-		dprintk(DEBUG_INFO, "%d: len %d, offset %ld, addr %p(%d)\n", i, mapbytes,
-			offset_in_page(bufp), bufp, virt_addr_valid(bufp));
-		if (virt_addr_valid(bufp))
-			sg_set_page(&info->sg[i], virt_to_page(bufp),
-				    mapbytes, offset_in_page(bufp));
-		else
-			sg_set_page(&info->sg[i], vmalloc_to_page(bufp),
-				    mapbytes, offset_in_page(bufp));
-
-		bufp += mapbytes;
-		bytesleft -= mapbytes;
+	master->dma_tx = dma_request_chan(dev, "tx");
+	if (IS_ERR(master->dma_tx)) {
+		SPI_ERR("[spi%d] Can't request DMA tx channel\n", master->bus_num);
+		ret = PTR_ERR(master->dma_tx);
+		goto err0;
 	}
 
-	WARN_ON(bytesleft);
-	info->nents = npages;
+	master->dma_rx = dma_request_chan(dev, "rx");
+	if (IS_ERR(master->dma_rx)) {
+		SPI_ERR("[spi%d] Can't request DMA rx channel\n", master->bus_num);
+		ret = PTR_ERR(master->dma_rx);
+		goto err1;
+	}
+
+	dprintk(DEBUG_INIT, "[spi%d] Request DMA channel %s (tx) and %s (rx) for DMA transfers\n",
+		master->bus_num, dma_chan_name(master->dma_tx), dma_chan_name(master->dma_rx));
+
 	return 0;
+
+err1:
+	dma_release_channel(master->dma_tx);
+
+err0:
+	return ret;
 }
 
-/* request dma channel and set callback function */
-static int sunxi_spi_prepare_dma(struct device *dev, spi_dma_info_t *_info,
-				enum spi_dma_dir _dir, const char *name)
+static int sunxi_spi_release_dma(struct spi_master *master)
 {
-	dprintk(DEBUG_INFO, "Init DMA, dir %d\n", _dir);
+	if (master->dma_tx)
+		dma_release_channel(master->dma_tx);
+	if (master->dma_rx)
+		dma_release_channel(master->dma_rx);
 
-	if (_info->chan == NULL) {
-		_info->chan = dma_request_chan(dev, name);
-		if (IS_ERR(_info->chan)) {
-			SPI_ERR("Request DMA(dir %d) failed!\n", _dir);
-			return -EINVAL;
-		}
-	}
-
-	_info->dir = _dir;
 	return 0;
 }
 
 static int sunxi_spi_config_dma_rx(struct sunxi_spi *sspi, struct spi_transfer *t)
 {
-	int ret = 0;
-	int nents = 0;
 	struct dma_slave_config dma_conf = {0};
 	struct dma_async_tx_descriptor *dma_desc = NULL;
 	unsigned int i, j;
@@ -1074,41 +1027,28 @@ static int sunxi_spi_config_dma_rx(struct sunxi_spi *sspi, struct spi_transfer *
 		}
 	}
 
-	ret = sunxi_spi_dma_init_sg(&sspi->dma_rx, t->rx_buf, t->len);
-	if (ret != 0)
-		return ret;
-
 	dma_conf.direction = DMA_DEV_TO_MEM;
 	dma_conf.src_addr = sspi->base_addr_phy + SPI_RXDATA_REG;
 	if (t->len%DMA_SLAVE_BUSWIDTH_4_BYTES) {
 		dma_conf.src_addr_width = DMA_SLAVE_BUSWIDTH_1_BYTE;
 		dma_conf.dst_addr_width = DMA_SLAVE_BUSWIDTH_1_BYTE;
+		dma_conf.src_maxburst = 16;
+		dma_conf.dst_maxburst = 16;
 	} else {
 		dma_conf.src_addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES;
 		dma_conf.dst_addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES;
+		dma_conf.src_maxburst = 4;
+		dma_conf.dst_maxburst = 4;
 	}
-	dma_conf.src_maxburst = 4;
-	dma_conf.dst_maxburst = 4;
-	dmaengine_slave_config(sspi->dma_rx.chan, &dma_conf);
 
-	nents = dma_map_sg(&sspi->pdev->dev, sspi->dma_rx.sg,
-			   sspi->dma_rx.nents, DMA_FROM_DEVICE);
-	if (!nents) {
-		SPI_ERR("[spi%d] dma_map_sg(%d) failed! return %d\n",
-				sspi->master->bus_num, sspi->dma_rx.nents, nents);
-		return -ENOMEM;
-	}
-	dprintk(DEBUG_INFO, "[spi%d] npages = %d, nents = %d\n",
-			sspi->master->bus_num, sspi->dma_rx.nents, nents);
+	dmaengine_slave_config(sspi->master->dma_rx, &dma_conf);
 
-	dma_desc = dmaengine_prep_slave_sg(sspi->dma_rx.chan, sspi->dma_rx.sg,
-					   nents, DMA_DEV_TO_MEM,
+	dma_desc = dmaengine_prep_slave_sg(sspi->master->dma_rx, t->rx_sg.sgl,
+					   t->rx_sg.nents, DMA_DEV_TO_MEM,
 					   DMA_PREP_INTERRUPT|DMA_CTRL_ACK);
 	if (!dma_desc) {
 		SPI_ERR("[spi%d] dmaengine_prep_slave_sg() failed!\n",
 				sspi->master->bus_num);
-		dma_unmap_sg(&sspi->pdev->dev, sspi->dma_rx.sg,
-			     sspi->dma_rx.nents, DMA_FROM_DEVICE);
 		return -1;
 	}
 
@@ -1121,8 +1061,6 @@ static int sunxi_spi_config_dma_rx(struct sunxi_spi *sspi, struct spi_transfer *
 
 static int sunxi_spi_config_dma_tx(struct sunxi_spi *sspi, struct spi_transfer *t)
 {
-	int ret = 0;
-	int nents = 0;
 	struct dma_slave_config dma_conf = {0};
 	struct dma_async_tx_descriptor *dma_desc = NULL;
 	unsigned int i, j;
@@ -1142,41 +1080,27 @@ static int sunxi_spi_config_dma_tx(struct sunxi_spi *sspi, struct spi_transfer *
 		}
 	}
 
-	ret = sunxi_spi_dma_init_sg(&sspi->dma_tx, (void *)t->tx_buf,
-				    t->len);
-	if (ret != 0)
-		return ret;
-
 	dma_conf.direction = DMA_MEM_TO_DEV;
 	dma_conf.dst_addr = sspi->base_addr_phy + SPI_TXDATA_REG;
 	if (t->len%DMA_SLAVE_BUSWIDTH_4_BYTES) {
 		dma_conf.src_addr_width = DMA_SLAVE_BUSWIDTH_1_BYTE;
 		dma_conf.dst_addr_width = DMA_SLAVE_BUSWIDTH_1_BYTE;
+		dma_conf.src_maxburst = 16;
+		dma_conf.dst_maxburst = 16;
 	} else {
 		dma_conf.src_addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES;
 		dma_conf.dst_addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES;
+		dma_conf.src_maxburst = 4;
+		dma_conf.dst_maxburst = 4;
 	}
-	dma_conf.src_maxburst = 4;
-	dma_conf.dst_maxburst = 4;
-	dmaengine_slave_config(sspi->dma_tx.chan, &dma_conf);
+	dmaengine_slave_config(sspi->master->dma_tx, &dma_conf);
 
-	nents = dma_map_sg(&sspi->pdev->dev, sspi->dma_tx.sg, sspi->dma_tx.nents, DMA_TO_DEVICE);
-	if (!nents) {
-		SPI_ERR("[spi%d] dma_map_sg(%d) failed! return %d\n",
-				sspi->master->bus_num, sspi->dma_tx.nents, nents);
-		return -ENOMEM;
-	}
-	dprintk(DEBUG_INFO, "[spi%d] npages = %d, nents = %d\n",
-			sspi->master->bus_num, sspi->dma_tx.nents, nents);
-
-	dma_desc = dmaengine_prep_slave_sg(sspi->dma_tx.chan, sspi->dma_tx.sg,
-					   nents, DMA_MEM_TO_DEV,
-					   DMA_PREP_INTERRUPT|DMA_CTRL_ACK);
+	dma_desc = dmaengine_prep_slave_sg(sspi->master->dma_tx, t->tx_sg.sgl,
+			t->tx_sg.nents, DMA_MEM_TO_DEV,
+			DMA_PREP_INTERRUPT|DMA_CTRL_ACK);
 	if (!dma_desc) {
 		SPI_ERR("[spi%d] dmaengine_prep_slave_sg() failed!\n",
 				sspi->master->bus_num);
-		dma_unmap_sg(&sspi->pdev->dev, sspi->dma_tx.sg,
-			     sspi->dma_tx.nents, DMA_TO_DEVICE);
 		return -1;
 	}
 
@@ -1186,56 +1110,14 @@ static int sunxi_spi_config_dma_tx(struct sunxi_spi *sspi, struct spi_transfer *
 	return 0;
 }
 
-/* config dma src and dst address,
- * io or linear address,
- * drq type,
- * then enqueue
- * but not trigger dma start
- */
-static int sunxi_spi_config_dma(struct sunxi_spi *sspi, enum spi_dma_dir dma_dir, struct spi_transfer *t)
-{
-	if (dma_dir == SPI_DMA_RDEV)
-		return sunxi_spi_config_dma_rx(sspi, t);
-	else
-		return sunxi_spi_config_dma_tx(sspi, t);
-}
-
 /* set dma start flag, if queue, it will auto restart to transfer next queue */
-static int sunxi_spi_start_dma(spi_dma_info_t *_info)
+static int sunxi_spi_start_dma(struct dma_chan *chan)
 {
-	dma_async_issue_pending(_info->chan);
-	return 0;
-}
-
-/* Unmap and free the SG tables */
-static void sunxi_spi_dma_free_sg(struct sunxi_spi *sspi, spi_dma_info_t *info)
-{
-	if (info->dir == SPI_DMA_RWNULL)
-		return;
-
-	dma_unmap_sg(&sspi->pdev->dev, info->sg, info->nents, (enum dma_data_direction)info->dir);
-	info->dir = SPI_DMA_RWNULL;
-
-	/* Never release the DMA channel. Duanmintao
-	 * dma_release_channel(info->chan);
-	 * info->chan = NULL;
-	 */
-}
-
-/* release dma channel, and set queue status to idle. */
-static int sunxi_spi_release_dma(struct sunxi_spi *sspi, struct spi_transfer *t)
-{
-	unsigned long flags = 0;
-
-	spin_lock_irqsave(&sspi->lock, flags);
-
-	sunxi_spi_dma_free_sg(sspi, &sspi->dma_rx);
-	sunxi_spi_dma_free_sg(sspi, &sspi->dma_tx);
-
-	spin_unlock_irqrestore(&sspi->lock, flags);
+	dma_async_issue_pending(chan);
 	return 0;
 }
 #endif
+/* ------------------------------dma operation end--------------------------- */
 
 /* sunxi_spi_set_cs : spi control set cs to connect device
  * enable : 1, working mode : set ss to connect device
@@ -1457,15 +1339,8 @@ static int sunxi_spi_dma_rx_config(struct spi_device *spi, struct spi_transfer *
 
 	/* rxFIFO reday dma request enable */
 	spi_enable_dma_irq(SPI_FIFO_CTL_RX_DRQEN, base_addr);
-	ret = sunxi_spi_prepare_dma(&sspi->pdev->dev, &sspi->dma_rx,
-				SPI_DMA_RDEV, "rx");
-	if (ret < 0) {
-		spi_disable_dma_irq(SPI_FIFO_CTL_RX_DRQEN, base_addr);
-		spi_disable_irq(SPI_INTEN_TC|SPI_INTEN_ERR, base_addr);
-		return -EINVAL;
-	}
-	sunxi_spi_config_dma(sspi, SPI_DMA_RDEV, t);
-	sunxi_spi_start_dma(&sspi->dma_rx);
+	sunxi_spi_config_dma_rx(sspi, t);
+	sunxi_spi_start_dma(sspi->master->dma_rx);
 
 	return ret;
 }
@@ -1477,19 +1352,14 @@ static int sunxi_spi_dma_tx_config(struct spi_device *spi, struct spi_transfer *
 	int ret = 0;
 
 	spi_enable_dma_irq(SPI_FIFO_CTL_TX_DRQEN, base_addr);
-	ret = sunxi_spi_prepare_dma(&sspi->pdev->dev, &sspi->dma_tx,
-				SPI_DMA_WDEV, "tx");
-	if (ret < 0) {
-		spi_disable_dma_irq(SPI_FIFO_CTL_TX_DRQEN, base_addr);
-		spi_disable_irq(SPI_INTEN_TC|SPI_INTEN_ERR, base_addr);
-		return -EINVAL;
-	}
-	sunxi_spi_config_dma(sspi, SPI_DMA_WDEV, t);
-	sunxi_spi_start_dma(&sspi->dma_tx);
+	sunxi_spi_config_dma_tx(sspi, t);
+	sunxi_spi_start_dma(sspi->master->dma_tx);
 
 	return ret;
 }
-static int sunxi_spi_dma_transfer(struct spi_device *spi, struct spi_transfer *t)
+#endif
+
+static int sunxi_spi_xfer(struct spi_device *spi, struct spi_transfer *t)
 {
 	struct sunxi_spi *sspi = spi_master_get_devdata(spi->master);
 	void __iomem *base_addr = sspi->base_addr;
@@ -1501,8 +1371,9 @@ static int sunxi_spi_dma_transfer(struct spi_device *spi, struct spi_transfer *t
 	case DUAL_HALF_DUPLEX_RX:
 	case QUAD_HALF_DUPLEX_RX:
 	{
+#if IS_ENABLED(CONFIG_DMA_ENGINE)
 		/* >64 use DMA transfer, or use cpu */
-		if (t->len > BULK_DATA_BOUNDARY) {
+		if (sunxi_spi_can_dma(spi->master, spi, t)) {
 			dprintk(DEBUG_INFO, "[spi%d] rx -> by dma\n", sspi->master->bus_num);
 			/* For Rx mode, the DMA end(not TC flag) is real end. */
 			spi_disable_irq(SPI_INTEN_TC, base_addr);
@@ -1510,6 +1381,9 @@ static int sunxi_spi_dma_transfer(struct spi_device *spi, struct spi_transfer *t
 			if (!sspi->dbi_enabled)
 				spi_start_xfer(base_addr);
 		} else {
+#else
+		{
+#endif
 			dprintk(DEBUG_INFO, "[spi%d] rx -> by ahb\n", sspi->master->bus_num);
 			/* SMC=1,XCH trigger the transfer */
 			if (!sspi->dbi_enabled)
@@ -1522,15 +1396,20 @@ static int sunxi_spi_dma_transfer(struct spi_device *spi, struct spi_transfer *t
 	case DUAL_HALF_DUPLEX_TX:
 	case QUAD_HALF_DUPLEX_TX:
 	{
+#if IS_ENABLED(CONFIG_DMA_ENGINE)
 		/* >64 use DMA transfer, or use cpu */
-		if (t->len > BULK_DATA_BOUNDARY) {
+		if (sunxi_spi_can_dma(spi->master, spi, t)) {
 			dprintk(DEBUG_INFO, "[spi%d] tx -> by dma\n", sspi->master->bus_num);
 			if (!sspi->dbi_enabled)
 				spi_start_xfer(base_addr);
 			/* txFIFO empty dma request enable */
 			sunxi_spi_dma_tx_config(spi, t);
 		} else {
+#else
+		{
+#endif
 			dprintk(DEBUG_INFO, "[spi%d] tx -> by ahb\n", sspi->master->bus_num);
+
 			if (!sspi->dbi_enabled)
 				spi_start_xfer(base_addr);
 			sunxi_spi_cpu_writel(spi, t);
@@ -1539,8 +1418,9 @@ static int sunxi_spi_dma_transfer(struct spi_device *spi, struct spi_transfer *t
 	}
 	case SINGLE_FULL_DUPLEX_RX_TX:
 	{
+#if IS_ENABLED(CONFIG_DMA_ENGINE)
 		/* >64 use DMA transfer, or use cpu */
-		if (t->len > BULK_DATA_BOUNDARY) {
+		if (sunxi_spi_can_dma(spi->master, spi, t)) {
 			dprintk(DEBUG_INFO, "[spi%d] rx and tx -> by dma\n", sspi->master->bus_num);
 			/* For Rx mode, the DMA end(not TC flag) is real end. */
 			spi_disable_irq(SPI_INTEN_TC, base_addr);
@@ -1549,6 +1429,9 @@ static int sunxi_spi_dma_transfer(struct spi_device *spi, struct spi_transfer *t
 				spi_start_xfer(base_addr);
 			sunxi_spi_dma_tx_config(spi, t);
 		} else {
+#else
+		{
+#endif
 			dprintk(DEBUG_INFO, "[spi%d] rx and tx -> by ahb\n", sspi->master->bus_num);
 			if ((rx_len == 0) || (tx_len == 0))
 				return -EINVAL;
@@ -1566,55 +1449,6 @@ static int sunxi_spi_dma_transfer(struct spi_device *spi, struct spi_transfer *t
 
 	return 0;
 }
-#else
-static int sunxi_spi_cpu_transfer(struct spi_device *spi, struct spi_transfer *t)
-{
-	struct sunxi_spi *sspi = spi_master_get_devdata(spi->master);
-	void __iomem *base_addr = sspi->base_addr;
-	unsigned tx_len = t->len;	/* number of bytes receieved */
-	unsigned rx_len = t->len;	/* number of bytes sent */
-
-	switch (sspi->mode_type) {
-	case SINGLE_HALF_DUPLEX_RX:
-	case DUAL_HALF_DUPLEX_RX:
-	case QUAD_HALF_DUPLEX_RX:
-	{
-		dprintk(DEBUG_INFO, "[spi%d] rx -> by ahb\n", sspi->master->bus_num);
-		/* SMC=1,XCH trigger the transfer */
-		if (!sspi->dbi_enabled)
-			spi_start_xfer(base_addr);
-		sunxi_spi_cpu_readl(spi, t);
-		break;
-	}
-	case SINGLE_HALF_DUPLEX_TX:
-	case DUAL_HALF_DUPLEX_TX:
-	case QUAD_HALF_DUPLEX_TX:
-	{
-		dprintk(DEBUG_INFO, "[spi%d] tx -> by ahb\n", sspi->master->bus_num);
-		if (!sspi->dbi_enabled)
-			spi_start_xfer(base_addr);
-		sunxi_spi_cpu_writel(spi, t);
-		break;
-	}
-	case SINGLE_FULL_DUPLEX_RX_TX:
-	{
-		dprintk(DEBUG_INFO, "[spi%d] rx and tx -> by ahb\n", sspi->master->bus_num);
-		if ((rx_len == 0) || (tx_len == 0))
-			return -EINVAL;
-
-		if (!sspi->dbi_enabled)
-			spi_start_xfer(base_addr);
-		sunxi_spi_cpu_writel(spi, t);
-		sunxi_spi_cpu_readl(spi, t);
-		break;
-	}
-	default:
-		return -1;
-	}
-
-	return 0;
-}
-#endif
 
 /*
  * <= 64 : cpu mode transt
@@ -1676,11 +1510,7 @@ static int sunxi_spi_transfer_one(struct spi_controller *master,
 		spi_dump_reg(sspi, 0, 0x40);
 	}
 
-#if IS_ENABLED(CONFIG_DMA_ENGINE)
-	sunxi_spi_dma_transfer(spi, t);
-#else
-	sunxi_spi_cpu_transfer(spi, t);
-#endif
+	sunxi_spi_xfer(spi, t);
 
 	if ((debug_mask & DEBUG_INIT) && (debug_mask & DEBUG_DATA)) {
 		dprintk(DEBUG_DATA, "[spi%d] dump reg:\n", sspi->master->bus_num);
@@ -1699,20 +1529,17 @@ static int sunxi_spi_transfer_one(struct spi_controller *master,
 		ret = -1;
 	}
 
-#if IS_ENABLED(CONFIG_DMA_ENGINE)
-	/* release dma resource if necessary */
-	sunxi_spi_release_dma(sspi, t);
-
 	if (sspi->dbi_enabled)
 		spi_disable_dbi_dma(base_addr);
-#endif
 
 	if (sspi->mode_type != MODE_TYPE_NULL)
 		sspi->mode_type = MODE_TYPE_NULL;
 
 	return ret;
 }
+
 #ifdef CONFIG_AW_MTD_SPINAND
+
 /* tx_len : all data to transfer(single io tx data + quad io tx data)
  * stc_len: single io tx data*/
 static void spi_set_bc_tc_stc2(u32 tx_len, u32 rx_len, u32 stc_len, u8 nbits, void __iomem *base_addr)
@@ -1790,7 +1617,7 @@ static int sunxi_spi_xfer_tx_rx(struct spi_device *spi, struct spi_transfer *tx,
 	if (tcnt) {
 
 		/* >64 use DMA transfer, or use cpu */
-		if (tcnt <= BULK_DATA_BOUNDARY) {
+		if (!sunxi_spi_can_dma(spi->master, spi, tx)) {
 			xcnt = 0;
 			poll_time = 0xfffff;
 			dprintk(DEBUG_DATA, "[spi-%d]xfer2 tx --> by ahb\n", spi->master->bus_num);
@@ -1812,7 +1639,7 @@ static int sunxi_spi_xfer_tx_rx(struct spi_device *spi, struct spi_transfer *tx,
 	}
 
 	if (rcnt) {
-		if (rcnt <= BULK_DATA_BOUNDARY) {
+		if (!sunxi_spi_can_dma(spi->master, spi, rx)) {
 			xcnt = 0;
 			poll_time = 0xfffff;
 			dprintk(DEBUG_DATA, "[spi-%d]xfer2 rx --> by ahb\n", spi->master->bus_num);
@@ -2127,12 +1954,6 @@ static int sunxi_spi_setup(struct spi_device *spi)
 		SPI_ERR("failed to xfer setup\n");
 
 	return 0;
-}
-
-static bool sunxi_spi_can_dma(struct spi_master *master, struct spi_device *spi,
-				 struct spi_transfer *xfer)
-{
-	return (xfer->len > BULK_DATA_BOUNDARY);
 }
 
 static int sunxi_spi_slave_cpu_tx_config(struct sunxi_spi *sspi)
@@ -2484,6 +2305,14 @@ static int sunxi_spi_resource_get(struct sunxi_spi *sspi)
 	dprintk(DEBUG_INIT, "sample_mode:%d sample_delay:%d\n",
 				sspi->sample_mode, sspi->sample_delay);
 
+	ret = sunxi_spi_request_dma(sspi->master);
+	if (ret) {
+		SPI_ERR("dma channel request failed, or no dma comfiguration information in dts\n");
+		sspi->use_dma = false;
+	} else {
+		sspi->use_dma = true;
+	}
+
 	return 0;
 }
 
@@ -2614,6 +2443,8 @@ static int sunxi_spi_hw_init(struct sunxi_spi *sspi,
 
 		if (st && (!strcmp(st, "okay") || !strcmp(st, "ok"))) {
 			sunxi_spi_ss_ctrl(base_addr, false);
+		} else {
+			sunxi_spi_ss_ctrl(base_addr, true);
 		}
 #endif
 	} else {
@@ -2702,9 +2533,6 @@ static ssize_t sunxi_spi_status_show(struct device *dev,
 				  "Quad mode, half duplex write",
 				  "Null"};
 	char const *busy_state[] = {"Unknown", "Free", "Suspend", "NULL", "Busy"};
-#if IS_ENABLED(CONFIG_DMA_ENGINE)
-	char const *dma_dir[] = {"DMA NULL", "DMA write", "DMA read"};
-#endif
 
 	if (master == NULL)
 		return snprintf(buf, PAGE_SIZE, "%s\n", "spi_master is NULL!");
@@ -2716,12 +2544,12 @@ static ssize_t sunxi_spi_status_show(struct device *dev,
 			"master->mode_bits = %d\n"
 			"master->flags = 0x%x, ->bus_lock_flag = 0x%x\n"
 			"master->busy = %d, ->running = %d, ->rt = %d\n"
+#if IS_ENABLED(CONFIG_DMA_ENGINE)
+			"master->dma_tx = [%s]\n"
+			"master->dma_rx = [%s]\n"
+#endif
 			"sspi->mode_type = %d [%s]\n"
 			"sspi->irq = %d [%s]\n"
-#if IS_ENABLED(CONFIG_DMA_ENGINE)
-			"sspi->dma_tx.dir = %d [%s]\n"
-			"sspi->dma_rx.dir = %d [%s]\n"
-#endif
 			"sspi->busy = %d [%s]\n"
 			"sspi->result = %d [%s]\n"
 			"sspi->base_addr = 0x%p, the SPI control register:\n"
@@ -2734,12 +2562,12 @@ static ssize_t sunxi_spi_status_show(struct device *dev,
 			master->bus_num, master->num_chipselect, master->dma_alignment,
 			master->mode_bits, master->flags, master->bus_lock_flag,
 			master->busy, master->running, master->rt,
+#if IS_ENABLED(CONFIG_DMA_ENGINE)
+			sspi->use_dma ? dma_chan_name(master->dma_tx) : "NULL",
+			sspi->use_dma ? dma_chan_name(master->dma_rx) : "NULL",
+#endif
 			sspi->mode_type, spi_mode[sspi->mode_type],
 			sspi->irq, sspi->dev_name,
-#if IS_ENABLED(CONFIG_DMA_ENGINE)
-			sspi->dma_tx.dir, dma_dir[sspi->dma_tx.dir],
-			sspi->dma_rx.dir, dma_dir[sspi->dma_rx.dir],
-#endif
 			sspi->busy, busy_state[sspi->busy],
 			sspi->result, sspi->result == 0 ? "Success" : "Fail",
 			sspi->base_addr,
@@ -2854,10 +2682,6 @@ static int sunxi_spi_probe(struct platform_device *pdev)
 	memset(sspi, 0, sizeof(struct sunxi_spi));
 
 	sspi->master        = master;
-#if IS_ENABLED(CONFIG_DMA_ENGINE)
-	sspi->dma_rx.dir		= SPI_DMA_RWNULL;
-	sspi->dma_tx.dir		= SPI_DMA_RWNULL;
-#endif
 	sspi->busy			= SPI_FREE;
 	sspi->mode_type			= MODE_TYPE_NULL;
 	sspi->irq			= irq;
@@ -2867,6 +2691,7 @@ static int sunxi_spi_probe(struct platform_device *pdev)
 	master->bus_num			= pdev->id;
 	master->setup			= sunxi_spi_setup;
 	master->can_dma			= sunxi_spi_can_dma;
+	master->max_dma_len		= PAGE_SIZE;
 	master->transfer_one		= sunxi_spi_transfer_one;
 	master->use_gpio_descriptors	= true;
 	master->set_cs			= sunxi_spi_set_cs;
@@ -3041,6 +2866,7 @@ static int sunxi_spi_remove(struct platform_device *pdev)
 	if (sspi->dbi_enabled)
 		kfree(sspi->dbi_config);
 
+	sunxi_spi_release_dma(master);
 	platform_set_drvdata(pdev, NULL);
 	spi_master_put(master);
 	kfree(pdev->dev.platform_data);

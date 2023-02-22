@@ -499,6 +499,21 @@ struct disp_enhance_config {
 	enum disp_enhance_dirty_flags flags;
 };
 
+struct peak_pq_cfg {
+	u32 hp_ratio;
+	u32 bp0_ratio;
+	u32 bp1_ratio;
+	u32 corth;
+	u32 neg_gain;
+	u32 dif_up;
+	u32 beta;
+	u32 gain;
+};
+
+struct g_pq_cfg {
+	struct peak_pq_cfg peak;
+};
+
 enum disp_smbl_dirty_flags {
 	SMBL_DIRTY_NONE = 0x00000000,
 	SMBL_DIRTY_ENABLE = 0x00000001,
@@ -1098,6 +1113,8 @@ struct disp_device {
 	struct disp_lcd_flow *(*get_close_flow)(struct disp_device *dispdev);
 	s32 (*pin_cfg)(struct disp_device *dispdev, u32 bon);
 	s32 (*set_gamma_tbl)(struct disp_device *dispdev, u32 *tbl,
+			      u32 size);
+	s32 (*get_gamma_tbl)(struct disp_device *dispdev, u32 *tbl,
 			      u32 size);
 	s32 (*enable_gamma)(struct disp_device *dispdev);
 	s32 (*disable_gamma)(struct disp_device *dispdev);

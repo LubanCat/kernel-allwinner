@@ -62,9 +62,11 @@
 /*
  * Defines
  */
-#define DRV_RELEASE_TAG  "aic-btlpm-20220429-002"
-#define VERSION		"1.3.3"
-#define PROC_DIR	"bluetooth/sleep"
+#define DRV_RELEASE_DATE "20220429"
+#define DRV_PATCH_LEVEL  "003"
+#define DRV_RELEASE_TAG  "aic-btlpm-" DRV_RELEASE_DATE "-" DRV_PATCH_LEVEL
+#define VERSION          "1.3.3"
+#define PROC_DIR         "bluetooth/sleep"
 
 #define DEFAULT_UART_INDEX   1
 #define BT_BLUEDROID_SUPPORT 1

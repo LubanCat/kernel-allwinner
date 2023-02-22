@@ -10,6 +10,22 @@ config RPBUF
 	  processor. This allows user to exchange large data with the remote
 	  processor.
 
+menuconfig RPBUF_MEASURE_TIME
+	bool "Rpbuf measure transmit time"
+	default n
+	select RPBUF
+	help
+	  It will take up part of buffer record sending time
+
+if RPBUF_MEASURE_TIME
+config RPBUF_MEASURE_TIMER_BASE
+	hex "measurement timer regiser base address"
+	default 0
+config RPBUF_DUMP_TIME_INFO
+	bool "dump buf transmit time"
+	default n
+endif # RPBUF_MEASURE_TIME
+
 config RPBUF_DEV
 	tristate "Rpbuf device interface"
 	select RPBUF

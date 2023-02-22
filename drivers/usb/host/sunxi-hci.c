@@ -319,7 +319,7 @@ EXPORT_SYMBOL(usb_phyx_tp_read);
 
 #if defined(CONFIG_ARCH_SUN8IW20) || defined(CONFIG_ARCH_SUN20IW1)
 /*for new phy*/
-int usb_new_phyx_tp_write(struct sunxi_hci_hcd *sunxi_hci,
+static int usb_new_phyx_tp_write(struct sunxi_hci_hcd *sunxi_hci,
 		int addr, int data, int len)
 {
 	int temp = 0;
@@ -376,9 +376,8 @@ int usb_new_phyx_tp_write(struct sunxi_hci_hcd *sunxi_hci,
 
 	return 0;
 }
-EXPORT_SYMBOL(usb_new_phyx_tp_write);
 
-int usb_new_phyx_tp_read(struct sunxi_hci_hcd *sunxi_hci, int addr, int len)
+static int usb_new_phyx_tp_read(struct sunxi_hci_hcd *sunxi_hci, int addr, int len)
 {
 	int temp = 0;
 	int i = 0;
@@ -424,7 +423,85 @@ int usb_new_phyx_tp_read(struct sunxi_hci_hcd *sunxi_hci, int addr, int len)
 
 	return ret;
 }
-EXPORT_SYMBOL(usb_new_phyx_tp_read);
+
+void usb_new_phyx_write(struct sunxi_hci_hcd *sunxi_hci, u32 data)
+{
+	u32 mtmp = 0, ctmp = 0, temp = 0, ptmp = 0, rtmp = 0;
+
+	mtmp = data & PHY_RANGE_MODE_MASK;
+	mtmp >>= (3 + 3 + 2 + 4);
+	ctmp = data & PHY_RANGE_COMM_MASK;
+	ctmp >>= (3 + 2 + 4);
+	temp = data & PHY_RANGE_TRAN_MASK;
+	temp >>= (2 + 4);
+	ptmp = data & PHY_RANGE_PREE_MASK;
+	ptmp >>= 4;
+	rtmp = data & PHY_RANGE_RESI_MASK;
+
+	if (mtmp == 1) {
+		DMSG_INFO("iref mode\n");
+		/* iref mode */
+		usb_new_phyx_tp_write(sunxi_hci, 0x60, 0x1, 0x1);
+
+		/* iref common data */
+		usb_new_phyx_tp_write(sunxi_hci, 0x30, ctmp, 0x3);
+		DMSG_INFO("write to common data: 0x%x\n", ctmp);
+
+		/* iref tranceive data */
+		usb_new_phyx_tp_write(sunxi_hci, 0x61, temp, 0x3);
+		DMSG_INFO("write to trancevie data: 0x%x\n", temp);
+	} else if (mtmp == 0) {
+		DMSG_INFO("vref mode\n");
+		/* vref mode */
+		usb_new_phyx_tp_write(sunxi_hci, 0x60, 0x0, 0x1);
+
+		/* vref common data */
+		usb_new_phyx_tp_write(sunxi_hci, 0x36, ctmp, 0x3);
+		DMSG_INFO("write to common data: 0x%x\n", ctmp);
+
+		DMSG_INFO("vref mode no need to control trancevie data!\n");
+	}
+
+	usb_new_phyx_tp_write(sunxi_hci, 0x64, ptmp, 0x2);
+	DMSG_INFO("write to preemphasis data: 0x%x", ptmp);
+
+	usb_new_phyx_tp_write(sunxi_hci, 0x43, 0x0, 0x1);
+
+	usb_new_phyx_tp_write(sunxi_hci, 0x41, 0x0, 0x1);
+
+	usb_new_phyx_tp_write(sunxi_hci, 0x40, 0x0, 0x1);
+
+	usb_new_phyx_tp_write(sunxi_hci, 0x44, rtmp, 0x4);
+	DMSG_INFO("write to resistance data: 0x%x\n", rtmp);
+
+	usb_new_phyx_tp_write(sunxi_hci, 0x43, 0x1, 0x1);
+}
+
+u32 usb_new_phyx_read(struct sunxi_hci_hcd *sunxi_hci)
+{
+	u32 mtmp = 0, ctmp = 0, temp = 0, ptmp = 0, rtmp = 0, ret = 0;
+
+	mtmp = usb_new_phyx_tp_read(sunxi_hci, 0x60, 0x1);
+	if (mtmp == 1) {
+		ctmp = usb_new_phyx_tp_read(sunxi_hci, 0x30, 0x3);
+		temp = usb_new_phyx_tp_read(sunxi_hci, 0x61, 0x3);
+	} else if (mtmp == 0) {
+		ctmp = usb_new_phyx_tp_read(sunxi_hci, 0x36, 0x3);
+	}
+	ptmp = usb_new_phyx_tp_read(sunxi_hci, 0x64, 0x2);
+	rtmp = usb_new_phyx_tp_read(sunxi_hci, 0x44, 0x4);
+
+	DMSG_INFO("mode[12]:0x%x, common[11:9]:0x%x, trancevie[8:6]:0x%x, preemphasis[5:4]:0x%x, resistance[3:0]:0x%x\n",
+		mtmp, ctmp, temp, ptmp, rtmp);
+
+	mtmp <<= (3 + 3 + 2 + 4);
+	ctmp <<= (3 + 2 + 4);
+	temp <<= (2 + 4);
+	ptmp <<= 4;
+	ret = mtmp | ctmp | temp | ptmp | rtmp;
+
+	return ret;
+}
 
 static void usb_new_phy_init(struct sunxi_hci_hcd *sunxi_hci)
 {
@@ -438,12 +515,10 @@ static void usb_new_phy_init(struct sunxi_hci_hcd *sunxi_hci)
 	pr_debug("addr:%x,len:%x,value:%x\n", 0x16, 0x03,
 			usb_new_phyx_tp_read(sunxi_hci, 0x16, 0x03));
 
-	//usbc_new_phyx_tp_write(regs, 0x1c, 0x07, 0x03);
 	//pll_n
 	pr_debug("addr:%x,len:%x,value:%x\n", 0x0b, 0x08,
 			usb_new_phyx_tp_read(sunxi_hci, 0x0b, 0x08));
 
-	//usbc_new_phyx_tp_write(regs, 0x30, 0x0f, 0x0d);
 	//pll_sts
 	pr_debug("addr:%x,len:%x,value:%x\n", 0x09, 0x03,
 			usb_new_phyx_tp_read(sunxi_hci, 0x09, 0x03));
@@ -984,6 +1059,16 @@ static int alloc_pin(struct sunxi_hci_hcd *sunxi_hci)
 {
 	u32 ret = 1;
 
+	if (sunxi_hci->drvvbus_en_gpio_valid) {
+		ret = gpio_request(sunxi_hci->drvvbus_en_gpio_set.gpio, NULL);
+		if (ret != 0) {
+			DMSG_PANIC("request %s gpio:%d\n", sunxi_hci->hci_name,
+				   sunxi_hci->drvvbus_en_gpio_set.gpio);
+		} else {
+			gpio_direction_output(sunxi_hci->drvvbus_en_gpio_set.gpio, 0);
+		}
+	}
+
 	if (sunxi_hci->hsic_flag) {
 		/* Marvell 4G HSIC ctrl */
 		if (sunxi_hci->usb_host_hsic_rdy_valid) {
@@ -1043,6 +1128,11 @@ static int alloc_pin(struct sunxi_hci_hcd *sunxi_hci)
 
 static void free_pin(struct sunxi_hci_hcd *sunxi_hci)
 {
+	if (sunxi_hci->drvvbus_en_gpio_valid) {
+		gpio_free(sunxi_hci->drvvbus_en_gpio_set.gpio);
+		sunxi_hci->drvvbus_en_gpio_valid = 0;
+	}
+
 	if (sunxi_hci->hsic_flag) {
 		/* Marvell 4G HSIC ctrl */
 		if (sunxi_hci->usb_host_hsic_rdy_valid) {
@@ -1096,6 +1186,12 @@ void sunxi_set_host_vbus(struct sunxi_hci_hcd *sunxi_hci, int is_on)
 					sunxi_hci->hci_name);
 		}
 	}
+
+	if (sunxi_hci->drvvbus_en_type == USB_DRVVBUS_EN_TYPE_GPIO) {
+		if (sunxi_hci->drvvbus_en_gpio_valid)
+			__gpio_set_value(sunxi_hci->drvvbus_en_gpio_set.gpio,
+					 is_on);
+	}
 }
 EXPORT_SYMBOL(sunxi_set_host_vbus);
 
@@ -1133,6 +1229,12 @@ static void __sunxi_set_vbus(struct sunxi_hci_hcd *sunxi_hci, int is_on)
 				DMSG_PANIC("ERR: %s regulator force disable failed\n",
 					sunxi_hci->hci_name);
 		}
+	}
+
+	if (sunxi_hci->drvvbus_en_type == USB_DRVVBUS_EN_TYPE_GPIO) {
+		if (sunxi_hci->drvvbus_en_gpio_valid)
+			__gpio_set_value(sunxi_hci->drvvbus_en_gpio_set.gpio,
+					 is_on);
 	}
 
 	if (sunxi_hci->hci_regulator) {
@@ -1473,6 +1575,25 @@ static int get_usb_cfg(struct platform_device *pdev,
 			sunxi_hci->hci_name, -ret);
 	}
 
+	/* usbc drvvbus-en */
+	ret = of_property_read_string(usbc_np,
+			KEY_USB_DRVVBUS_EN_GPIO,
+			&sunxi_hci->drvvbus_en_name);
+	if (ret) {
+		DMSG_PRINT("get drvvbus-en is fail, %d\n", -ret);
+		sunxi_hci->drvvbus_en_gpio_valid = 0;
+	} else {
+		/* get drvvbus-en gpio */
+		sunxi_hci->drvvbus_en_gpio_set.gpio =
+			of_get_named_gpio(usbc_np, KEY_USB_DRVVBUS_EN_GPIO, 0);
+		if (gpio_is_valid(sunxi_hci->drvvbus_en_gpio_set.gpio)) {
+			sunxi_hci->drvvbus_en_gpio_valid = 1;
+			sunxi_hci->drvvbus_en_type = USB_DRVVBUS_EN_TYPE_GPIO;
+		} else {
+			sunxi_hci->drvvbus_en_gpio_valid = 0;
+		}
+	}
+
 	/* wakeup-source */
 	if (of_property_read_bool(usbc_np, KEY_WAKEUP_SOURCE)) {
 		sunxi_hci->wakeup_source_flag = 1;
@@ -1519,7 +1640,7 @@ static int sunxi_get_hci_irq_no(struct platform_device *pdev,
 static int hci_wakeup_source_init(struct platform_device *pdev,
 		struct sunxi_hci_hcd *sunxi_hci)
 {
-	if (sunxi_hci->wakeup_source_flag) {
+	if (sunxi_hci->wakeup_source_flag && sunxi_hci->wakeup_suspend) {
 		device_init_wakeup(&pdev->dev, true);
 		dev_pm_set_wake_irq(&pdev->dev, sunxi_hci->irq_no);
 	} else {

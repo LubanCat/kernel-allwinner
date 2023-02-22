@@ -975,6 +975,11 @@ enum tag_DISP_CMD {
 	DISP_EINK_GET_TEMP = 0x404,
 	DISP_EINK_OVERLAP_SKIP = 0x405,
 	DISP_EINK_UPDATE2 = 0x406,
+
+	/* --- pq --- */
+	DISP_PQ_PROC = 0x500,
+	DISP_LCD_GET_GAMMA_TABLE = 0x501,
+
 };
 
 enum {

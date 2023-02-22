@@ -29,6 +29,17 @@
 #define RPBUF_SERVICE_MESSAGE_PREAMBLE	0xA
 #define RPBUF_SERVICE_MESSAGE_POSTAMBLE	0x5
 
+#define RPBUF_MEASURE_TIME_RESERVED			(sizeof(uint32_t) * 16)
+#define RPBUF_TRACE_START					(0)
+#define RPBUF_TRACE_FLUSH					(1)			/* flush cache */
+#define RPBUF_TRACE_NOTIFY					(2)			/* send notify to remote */
+#define RPBUF_TRACE_WAIT_ACK				(3)			/* wait remote ack */
+#define RPBUF_TRACE_R_NOTIFY				(4)			/* remote service received notify */
+#define RPBUF_TRACE_R_S_CB					(5)			/* remote service start calling cb */
+#define RPBUF_TRACE_R_S_NOTIFY				(6)			/* remote service send notify */
+#define RPBUF_TRACE_R_FINISH				(7)			/* remote service process finish */
+#define RPBUF_TRACE_END						(8)
+
 struct rpbuf_service;
 struct rpbuf_service_ops;
 struct rpbuf_controller_ops;
@@ -37,6 +48,11 @@ enum rpbuf_role {
 	RPBUF_ROLE_UNKNOWN = 0,
 	RPBUF_ROLE_MASTER,
 	RPBUF_ROLE_SLAVE,
+};
+
+enum buffer_state {
+	BUFFER_NOMAL = 0,
+	BUFFER_WAIT,
 };
 
 struct rpbuf_link {
@@ -134,6 +150,14 @@ struct rpbuf_buffer {
 	struct rpbuf_controller *controller;
 
 	struct list_head dummy_list;
+	/*
+	 * used to sync transmit
+	 */
+	enum buffer_state state;
+	wait_queue_head_t wait;
+
+#define BUFFER_SYNC_TRANSMIT			0x01
+	u32 flags;
 };
 
 /*
@@ -177,6 +201,7 @@ enum rpbuf_service_command {
 	RPBUF_SERVICE_CMD_BUFFER_CREATED,
 	RPBUF_SERVICE_CMD_BUFFER_DESTROYED,
 	RPBUF_SERVICE_CMD_BUFFER_TRANSMITTED,
+	RPBUF_SERVICE_CMD_BUFFER_ACK,
 	RPBUF_SERVICE_CMD_MAX,
 };
 
@@ -201,6 +226,12 @@ struct rpbuf_service_content_buffer_transmitted {
 	u32 id;
 	u32 offset;
 	u32 data_len;
+	u32 flags;
+} __attribute__((packed));
+
+struct rpbuf_service_content_buffer_ack {
+	u32 id;
+	u32 timediff;
 } __attribute__((packed));
 
 struct rpbuf_service_ops {
