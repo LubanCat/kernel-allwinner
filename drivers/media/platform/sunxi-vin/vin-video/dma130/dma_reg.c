@@ -206,9 +206,21 @@ void csic_dma_output_size_cfg(unsigned int sel, struct dma_output_size *size)
 void csic_dma_buffer_address(unsigned int sel, unsigned int buf,
 				unsigned long addr)
 {
+	__maybe_unused int i = 0;
 #ifndef BUF_AUTO_UPDATE
 	vin_reg_clr_set(csic_dma_base[sel] + CSIC_DMA_F0_BUFA_REG_OFF + buf * 4,
 			F0_BUFA_MASK, addr >> ADDR_BIT_R_SHIFT);
+#if defined CONFIG_ARCH_SUN8IW20 || defined CONFIG_ARCH_SUN20IW1
+	/* ensure that the address is successfully written */
+	for (i = 0; i < 20; i++) {
+		if ((addr >> ADDR_BIT_R_SHIFT) != vin_reg_readl(csic_dma_base[sel] + CSIC_DMA_F0_BUFA_REG_OFF + buf * 4))
+			vin_reg_clr_set(csic_dma_base[sel] + CSIC_DMA_F0_BUFA_REG_OFF + buf * 4,
+					F0_BUFA_MASK, addr >> ADDR_BIT_R_SHIFT);
+		else
+			return;
+	}
+	vin_err("CSI dma buffer address write failed!\n");
+#endif
 #else
 	vin_reg_writel(csic_dma_base[sel] + CSIC_DMA_BUFA_F0_ENTRY_REG_OFF + buf * 2,
 			addr >> ADDR_BIT_R_SHIFT);

@@ -121,6 +121,8 @@ struct rpbuf_controller {
 	struct list_head local_dummy_buffers;
 	/* To store buffers whose information is complete */
 	struct idr buffers;
+	/* To store buffers whose information is alloc in local */
+	struct idr local_buffers;
 
 	const struct rpbuf_controller_ops *ops;
 	void *priv;
@@ -158,6 +160,7 @@ struct rpbuf_buffer {
 
 #define BUFFER_SYNC_TRANSMIT			0x01
 	u32 flags;
+	bool allocated;
 };
 
 /*

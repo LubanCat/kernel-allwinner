@@ -1132,6 +1132,7 @@ static long compat_cedardev_ioctl(struct file *filp, unsigned int cmd, unsigned 
 
 		if (copy_from_user(debug_info->data, (void __user *)(arg + sizeof(struct debug_head_info)),
 			debug_info->head_info.length)) {
+			vfree(debug_info->data);
 			mutex_unlock(&cedar_devp->lock_debug_info);
 			VE_LOGE("COPY_DEBUG_INFO copy_from_user fail\n");
 			return -EFAULT;
@@ -1759,6 +1760,7 @@ static int cedardev_open(struct inode *inode, struct file *filp)
 
 	filp->private_data = info;
 	if (down_interruptible(&cedar_devp->sem)) {
+		kfree(info);
 		return -ERESTARTSYS;
 	}
 

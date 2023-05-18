@@ -239,8 +239,6 @@ static int rpbuf_alloc_buffer_payload_memory_default(struct rpbuf_controller *co
 		ret = -ENOMEM;
 		goto err_out;
 	}
-	dev_dbg(dev, "allocate payload memory: va 0x%pK, pa %pad, len %d\n",
-		va, &pa, buffer->len);
 	buffer->va = va;
 	buffer->pa = (phys_addr_t)pa;
 	buffer->da = (u64)pa;
@@ -272,6 +270,10 @@ static int rpbuf_alloc_buffer_payload_memory(struct rpbuf_controller *controller
 	buffer->len -= RPBUF_MEASURE_TIME_RESERVED;
 #endif
 
+	dev_info(controller->dev, "\"%s\" allocate payload memory: " \
+					"va 0x%pK, pa %pad, len %d\n", buffer->name,
+					buffer->va, &buffer->pa, buffer->len);
+
 	return ret;
 }
 
@@ -285,8 +287,6 @@ static void rpbuf_free_buffer_payload_memory_default(struct rpbuf_controller *co
 	va = (void *)buffer->va;
 	pa = (dma_addr_t)buffer->pa;
 
-	dev_dbg(dev, "free payload memory: va %pK, pa %pad, len %d\n",
-		va, &pa, buffer->len);
 	dma_free_coherent(dev, buffer->len, va, pa);
 }
 
@@ -295,13 +295,16 @@ static void rpbuf_free_buffer_payload_memory(struct rpbuf_controller *controller
 {
 
 	if (buffer->ops && buffer->ops->free_payload_memory)
-		return buffer->ops->free_payload_memory(buffer, buffer->priv);
-
-	if (controller->ops && controller->ops->free_payload_memory)
-		return controller->ops->free_payload_memory(controller, buffer,
+		buffer->ops->free_payload_memory(buffer, buffer->priv);
+	else if (controller->ops && controller->ops->free_payload_memory)
+		controller->ops->free_payload_memory(controller, buffer,
 							    controller->priv);
+	else
+		rpbuf_free_buffer_payload_memory_default(controller, buffer);
 
-	return rpbuf_free_buffer_payload_memory_default(controller, buffer);
+	dev_info(controller->dev, "\"%s\" free payload memory: " \
+					"va %pK, pa %pad, len %d\n", buffer->name,
+					buffer->va, &buffer->pa, buffer->len);
 }
 
 static void *rpbuf_addr_remap_default(struct rpbuf_controller *controller,
@@ -508,6 +511,7 @@ struct rpbuf_controller *rpbuf_create_controller(struct device *dev,
 	INIT_LIST_HEAD(&controller->remote_dummy_buffers);
 	INIT_LIST_HEAD(&controller->local_dummy_buffers);
 	idr_init(&controller->buffers);
+	idr_init(&controller->local_buffers);
 out:
 	return controller;
 }
@@ -518,6 +522,7 @@ void rpbuf_destroy_controller(struct rpbuf_controller *controller)
 	struct device *dev = controller->dev;
 	struct rpbuf_buffer *buffer;
 	struct rpbuf_buffer *tmp;
+	enum rpbuf_role role;
 	int id;
 
 	if (!controller) {
@@ -525,18 +530,29 @@ void rpbuf_destroy_controller(struct rpbuf_controller *controller)
 		return;
 	}
 
+	role = controller->role;
+
 	list_for_each_entry_safe(buffer, tmp, &controller->remote_dummy_buffers, dummy_list) {
 		list_del(&buffer->dummy_list);
+		if (buffer->allocated)
+			rpbuf_free_buffer_payload_memory(controller, buffer);
 		rpbuf_free_buffer_instance(dev, buffer);
 	}
 	list_for_each_entry_safe(buffer, tmp, &controller->local_dummy_buffers, dummy_list) {
 		list_del(&buffer->dummy_list);
+		if (buffer->allocated)
+			rpbuf_free_buffer_payload_memory(controller, buffer);
 		rpbuf_free_buffer_instance(dev, buffer);
+		if (role == RPBUF_ROLE_SLAVE)
+			idr_remove(&controller->local_buffers, buffer->id);
 	}
 	idr_for_each_entry(&controller->buffers, buffer, id) {
+		if (buffer->allocated)
+			rpbuf_free_buffer_payload_memory(controller, buffer);
 		rpbuf_free_buffer_instance(dev, buffer);
 	}
 	idr_destroy(&controller->buffers);
+	idr_destroy(&controller->local_buffers);
 
 	controller->priv = NULL;
 
@@ -559,6 +575,10 @@ static void rpbuf_reset_controller(struct rpbuf_controller *controller)
 
 	list_for_each_entry_safe(buffer, tmp, &controller->remote_dummy_buffers, dummy_list) {
 		list_del(&buffer->dummy_list);
+		if (buffer->allocated) {
+			rpbuf_free_buffer_payload_memory(controller, buffer);
+			buffer->allocated = false;
+		}
 		dev_dbg(controller->dev, "buffer \"%s\": remote_dummy_buffers -> NULL\n",
 			buffer->name);
 		rpbuf_free_buffer_instance(controller->dev, buffer);
@@ -973,10 +993,25 @@ static int rpbuf_service_command_buffer_created_handler(struct rpbuf_service *se
 			buffer->va = rpbuf_addr_remap(controller, buffer,
 						      buffer->pa, buffer->da,
 						      buffer->len);
+		} else {
+			if (!buffer->allocated) {
+				ret = rpbuf_alloc_buffer_payload_memory(controller, buffer);
+				if (ret < 0) {
+					dev_err(controller->dev, "rpbuf_alloc_buffer_payload_memory failed\n");
+					ret = -ENOMEM;
+					goto unlock_controller_lock;
+				}
+				buffer->allocated = true;
+			}
 		}
 
+		if (role == RPBUF_ROLE_SLAVE)
+			id = buffer->id;
+		else
+			id = cont->id;
+
 		id = idr_alloc(&controller->buffers, buffer,
-			       cont->id, cont->id + 1, GFP_KERNEL);
+			       id, id + 1, GFP_KERNEL);
 		if (id < 0) {
 			dev_err(controller->dev, "idr_alloc for id %d failed: %d\n",
 				cont->id, id);
@@ -1087,7 +1122,12 @@ static int rpbuf_service_command_buffer_destroyed_handler(struct rpbuf_service *
 		 */
 		list_del(&buffer->dummy_list);
 
-		dev_info(controller->dev, "buffer \"%s\": remote_dummy_buffers -> NULL\n",
+		if (buffer->allocated) {
+			rpbuf_free_buffer_payload_memory(controller, buffer);
+			buffer->allocated = false;
+		}
+
+		dev_dbg(controller->dev, "buffer \"%s\": remote_dummy_buffers -> NULL\n",
 			buffer->name);
 
 		/*
@@ -1367,7 +1407,12 @@ static int rpbuf_free_buffer_internal(struct rpbuf_buffer *buffer, int do_notify
 
 		list_del(&buffer->dummy_list);
 
-		dev_info(dev, "buffer \"%s\": local_dummy_buffers -> NULL\n",
+		if (buffer->allocated) {
+			rpbuf_free_buffer_payload_memory(controller, buffer);
+			buffer->allocated = false;
+		}
+
+		dev_dbg(dev, "buffer \"%s\": local_dummy_buffers -> NULL\n",
 			buffer->name);
 	} else {
 		/*
@@ -1407,6 +1452,7 @@ static int rpbuf_free_buffer_internal(struct rpbuf_buffer *buffer, int do_notify
 			dummy_buffer->id = buffer->id;
 			dummy_buffer->pa = buffer->pa;
 			dummy_buffer->da = buffer->da;
+			dummy_buffer->allocated = buffer->allocated;
 		} else {
 			/*
 			 * The instance of 'buffer' will be freed later, so we
@@ -1426,20 +1472,18 @@ static int rpbuf_free_buffer_internal(struct rpbuf_buffer *buffer, int do_notify
 			dummy_buffer->id = buffer->id;
 			dummy_buffer->pa = buffer->pa;
 			dummy_buffer->da = buffer->da;
+			dummy_buffer->va = buffer->va;
+			dummy_buffer->allocated = buffer->allocated;
 			list_add_tail(&dummy_buffer->dummy_list,
 				      &controller->remote_dummy_buffers);
 
-			dev_info(dev, "buffer \"%s\" (id:%d): buffers -> remote_dummy_buffers\n",
-				buffer->name, buffer->id);
+			dev_dbg(dev, "buffer \"%s\" (id:%d): buffers -> remote_dummy_buffers\n",
+				dummy_buffer->name, dummy_buffer->id);
 		}
 	}
 
-	/*
-	 * Anyway MASTER frees payload memory here. Therefore users should ensure
-	 * that SLAVE won't access the payload memory afterwards.
-	 */
-	if (role == RPBUF_ROLE_MASTER)
-		rpbuf_free_buffer_payload_memory(controller, buffer);
+	if (role == RPBUF_ROLE_SLAVE)
+		idr_remove(&controller->local_buffers, buffer->id);
 
 	mutex_unlock(&link->controller_lock);
 
@@ -1489,30 +1533,22 @@ struct rpbuf_buffer *rpbuf_alloc_buffer(struct rpbuf_controller *controller,
 	buffer->ops = ops;
 	buffer->cbs = cbs;
 	buffer->priv = priv;
+	buffer->allocated = false;
 
 	mutex_lock(&link->controller_lock);
-
-	if (role == RPBUF_ROLE_MASTER) {
-		ret = rpbuf_alloc_buffer_payload_memory(controller, buffer);
-		if (ret < 0) {
-			dev_err(dev, "rpbuf_alloc_buffer_payload_memory failed\n");
-			mutex_unlock(&link->controller_lock);
-			goto err_free_instance;
-		}
-	}
 
 	dummy_buffer = rpbuf_find_dummy_buffer_by_name(
 			&controller->local_dummy_buffers, name);
 	if (dummy_buffer) {
 		dev_err(dev, "buffer \"%s\" already exists in 'local_dummy_buffers'\n", name);
 		mutex_unlock(&link->controller_lock);
-		goto err_free_payload_memory;
+		goto err_free_instance;
 	}
 	idr_for_each_entry(&controller->buffers, dummy_buffer, id) {
 		if (0 == strncmp(dummy_buffer->name, name, RPBUF_NAME_SIZE)) {
 			dev_err(dev, "buffer \"%s\" already exists in 'buffers'\n", name);
 			mutex_unlock(&link->controller_lock);
-			goto err_free_payload_memory;
+			goto err_free_instance;
 		}
 	}
 
@@ -1530,7 +1566,7 @@ struct rpbuf_buffer *rpbuf_alloc_buffer(struct rpbuf_controller *controller,
 				"(local: %d, remote: %d)\n",
 				buffer->len, dummy_buffer->len);
 			mutex_unlock(&link->controller_lock);
-			goto err_free_payload_memory;
+			goto err_free_instance;
 		}
 
 		if (role == RPBUF_ROLE_SLAVE) {
@@ -1539,15 +1575,47 @@ struct rpbuf_buffer *rpbuf_alloc_buffer(struct rpbuf_controller *controller,
 			buffer->va = rpbuf_addr_remap(controller, buffer,
 						      buffer->pa, buffer->da,
 						      buffer->len);
-		}
 
-		id = idr_alloc(&controller->buffers, buffer, 0, 0, GFP_KERNEL);
-		if (id < 0) {
-			dev_err(dev, "idr_alloc for new id failed: %d\n", id);
-			mutex_unlock(&link->controller_lock);
-			goto err_free_payload_memory;
+			id = idr_alloc(&controller->local_buffers, buffer, 0, 0, GFP_KERNEL);
+			if (id < 0) {
+				dev_err(dev, "idr_alloc for new id failed: %d\n", id);
+				mutex_unlock(&link->controller_lock);
+				goto err_free_instance;
+			}
+			buffer->id = id;
+
+			id = idr_alloc(&controller->buffers, buffer, id, id + 1, GFP_KERNEL);
+			if (id < 0) {
+				dev_err(dev, "idr_alloc for new id %d failed: %d\n", dummy_buffer->id, id);
+				idr_remove(&controller->local_buffers, buffer->id);
+				mutex_unlock(&link->controller_lock);
+				goto err_free_instance;
+			}
+		} else {
+			if (!dummy_buffer->allocated) {
+				ret = rpbuf_alloc_buffer_payload_memory(controller, buffer);
+				if (ret < 0) {
+					dev_err(dev, "rpbuf_alloc_buffer_payload_memory failed\n");
+					mutex_unlock(&link->controller_lock);
+					goto err_free_instance;
+				}
+				dummy_buffer->allocated = true;
+			} else {
+				buffer->pa = dummy_buffer->pa;
+				buffer->da = dummy_buffer->da;
+				buffer->va = dummy_buffer->va;
+			}
+			buffer->allocated = dummy_buffer->allocated;
+
+			id = idr_alloc(&controller->buffers, buffer, dummy_buffer->id,
+						      dummy_buffer->id + 1, GFP_KERNEL);
+			if (id < 0) {
+				dev_err(dev, "idr_alloc for new id %d failed: %d\n", dummy_buffer->id, id);
+				mutex_unlock(&link->controller_lock);
+				goto err_free_instance;
+			}
+			buffer->id = id;
 		}
-		buffer->id = id;
 
 		/*
 		 * The instances of entries in 'remote_dummy_buffers' are not
@@ -1566,7 +1634,29 @@ struct rpbuf_buffer *rpbuf_alloc_buffer(struct rpbuf_controller *controller,
 		 * waiting for remote message to update it.
 		 */
 		list_add_tail(&buffer->dummy_list, &controller->local_dummy_buffers);
-		dev_info(dev, "buffer \"%s\": NULL -> local_dummy_buffers\n",
+
+		/*
+		 * buffer->id is determined by slave, because the slave may run on
+		 * bare metal and there no idr mechanism.
+		 */
+		if (role == RPBUF_ROLE_SLAVE) {
+			id = idr_alloc(&controller->local_buffers, buffer, 0, 0, GFP_KERNEL);
+			if (id < 0) {
+				dev_err(dev, "idr_alloc for new id failed: %d\n", id);
+				mutex_unlock(&link->controller_lock);
+				goto err_free_instance;
+			}
+			buffer->id = id;
+		} else {
+			ret = rpbuf_alloc_buffer_payload_memory(controller, buffer);
+			if (ret < 0) {
+				dev_err(controller->dev, "rpbuf_alloc_buffer_payload_memory failed\n");
+				ret = -ENOMEM;
+				goto err_free_instance;
+			}
+			buffer->allocated = true;
+		}
+		dev_dbg(dev, "buffer \"%s\": NULL -> local_dummy_buffers\n",
 			buffer->name);
 	}
 
@@ -1596,12 +1686,6 @@ struct rpbuf_buffer *rpbuf_alloc_buffer(struct rpbuf_controller *controller,
 
 	return buffer;
 
-err_free_payload_memory:
-	if (role == RPBUF_ROLE_MASTER) {
-		mutex_lock(&link->controller_lock);
-		rpbuf_free_buffer_payload_memory(controller, buffer);
-		mutex_unlock(&link->controller_lock);
-	}
 err_free_instance:
 	rpbuf_free_buffer_instance(dev, buffer);
 err_out:
