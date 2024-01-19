@@ -92,7 +92,7 @@
 
 		led-sys {
 			label = "led_sys";
-			gpios = <&pio PH 2 GPIO_ACTIVE_HIGH>; /* PH2 */
+			gpios = <&pio PF 6 GPIO_ACTIVE_HIGH>; /* PF6 */
 			linux,default-trigger = "heartbeat";
 		};
 	};	
