@@ -86,6 +86,7 @@ int aw_spinand_fill_phy_info(struct aw_spinand_chip *chip, void *data)
 	struct aw_spinand_info *info = chip->info;
 	struct aw_spinand_phy_info *pinfo = info->phy_info;
 	struct device_node *node = chip->spi->dev.of_node;
+	struct device_node *sample_node = chip->spi->dev.parent->of_node;
 	boot_spinand_para_t *boot_info = data;
 	int ret;
 	unsigned int max_hz;
@@ -94,13 +95,13 @@ int aw_spinand_fill_phy_info(struct aw_spinand_chip *chip, void *data)
 	if (ret < 0)
 		pr_err("get spi-max-frequency from node of spi-nand failed\n");
 
-	ret = of_property_read_u32(node, "sample_mode",
+	ret = of_property_read_u32(sample_node, "sample_mode",
 				&spinand->right_sample_mode);
 	if (ret) {
 		pr_err("Failed to get sample mode\n");
 		spinand->right_sample_mode = AW_SAMP_MODE_DL_DEFAULT;
 	}
-	ret = of_property_read_u32(node, "sample_delay",
+	ret = of_property_read_u32(sample_node, "sample_delay",
 				&spinand->right_sample_delay);
 	if (ret) {
 		pr_err("Failed to get sample delay\n");
@@ -157,9 +158,15 @@ static int aw_spinand_chip_init_last(struct aw_spinand_chip *chip)
 	/* re-initialize from device tree */
 	ret = of_property_read_u32(node, "spi-rx-bus-width", &val);
 	if (!ret && val < chip->rx_bit) {
-		pr_info("%s reset rx bit width to %u\n",
+		if (val == SPI_NBITS_DUAL) {
+			pr_info("%s not support tx bit width = 2, reset tx bit width to 1\n",
+				info->model(chip));
+			chip->tx_bit = SPI_NBITS_SINGLE;
+		} else {
+			pr_info("%s reset tx bit width to %u\n",
 				info->model(chip), val);
-		chip->rx_bit = val;
+			chip->tx_bit = val;
+		}
 	}
 
 	ret = of_property_read_u32(node, "spi-tx-bus-width", &val);
