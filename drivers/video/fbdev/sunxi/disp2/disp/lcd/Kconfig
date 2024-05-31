@@ -34,6 +34,12 @@ config LCD_SUPPORT_ILI9341
 	---help---
 		If you want to support ili9341 panel for display driver, select it.
 
+config LCD_SUPPORT_ILI9881C
+	bool "LCD support ili9881c panel"
+	default n
+	---help---
+		If you want to support ili9881c panel for display driver, select it.
+
 config LCD_SUPPORT_LH219WQ1
 	bool "LCD support LH219WQ1 panel"
 	default n
