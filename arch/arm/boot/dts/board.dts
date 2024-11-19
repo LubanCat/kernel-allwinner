@@ -1,0 +1,645 @@
+/*
+ * Allwinner Technology CO., Ltd.
+ */
+
+/dts-v1/;
+
+#include "sun8iw20p1.dtsi"
+
+/{
+	model = "sun8iw20";
+	compatible = "allwinner,t113_i", "arm,sun8iw20p1";
+};
+
+&pio {
+	input-debounce = <0 0 0 0 0 1>;
+	sdc0_pins_a: sdc0@0 {
+		allwinner,pins = "PF0", "PF1", "PF2",
+				 "PF3", "PF4", "PF5";
+		allwinner,function = "sdc0";
+		allwinner,muxsel = <2>;
+		allwinner,drive = <3>;
+		allwinner,pull = <1>;
+		pins = "PF0", "PF1", "PF2",
+		       "PF3", "PF4", "PF5";
+		function = "sdc0";
+		drive-strength = <30>;
+		bias-pull-up;
+		power-source = <3300>;
+	};
+
+	sdc0_pins_b: sdc0@1 {
+		pins = "PF0", "PF1", "PF2",
+		       "PF3", "PF4", "PF5";
+		function = "sdc0";
+		drive-strength = <30>;
+		bias-pull-up;
+		power-source = <1800>;
+	};
+
+	sdc0_pins_c: sdc0@2 {
+		pins = "PF0", "PF1", "PF2",
+			"PF3", "PF4", "PF5";
+		function = "gpio_in";
+	};
+
+	/* TODO: add jtag pin */
+	sdc0_pins_d: sdc0@3 {
+		pins = "PF2", "PF4";
+		function = "uart0";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	sdc0_pins_e: sdc0@4 {
+		pins = "PF0", "PF1", "PF3",
+			"PF5";
+		function = "jtag";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	sdc1_pins_a: sdc1@0 {
+		pins = "PG0", "PG1", "PG2",
+		       "PG3", "PG4", "PG5";
+		function = "sdc1";
+		drive-strength = <30>;
+		bias-pull-up;
+	};
+
+	sdc1_pins_b: sdc1@1 {
+		pins = "PG0", "PG1", "PG2",
+		       "PG3", "PG4", "PG5";
+			function = "sdc1";
+	};
+
+	sdc2_pins_a: sdc2@0 {
+		allwinner,pins = "PC2", "PC3", "PC4",
+				 "PC5", "PC6", "PC7";
+		allwinner,function = "sdc2";
+		allwinner,muxsel = <3>;
+		allwinner,drive = <3>;
+		allwinner,pull = <1>;
+		pins = "PC2", "PC3", "PC4",
+			"PC5", "PC6", "PC7";
+		function = "sdc2";
+		drive-strength = <30>;
+		bias-pull-up;
+	};
+
+	sdc2_pins_b: sdc2@1 {
+		pins = "PC2", "PC3", "PC4",
+		       "PC5", "PC6", "PC7";
+		function = "gpio_in";
+	};
+
+	wlan_pins_a:wlan@0 {
+		pins = "PG11";
+		function = "clk_fanout1";
+	};
+
+	lvds0_pins_a: lvds0@0 {
+		allwinner,pins  = "PD0", "PD1", "PD2", "PD3", "PD4", "PD5", "PD6", "PD7", "PD8", "PD9";
+		allwinner,pname = "PD0", "PD1", "PD2", "PD3", "PD4", "PD5", "PD6", "PD7", "PD8", "PD9";
+		allwinner,function = "lvds0";
+		allwinner,muxsel = <3>;
+		allwinner,drive = <3>;
+		allwinner,pull = <0>;
+	};
+
+	lvds0_pins_b: lvds0@1 {
+		allwinner,pins  = "PD0", "PD1", "PD2", "PD3", "PD4", "PD5", "PD6", "PD7", "PD8", "PD9";
+		allwinner,pname = "PD0", "PD1", "PD2", "PD3", "PD4", "PD5", "PD6", "PD7", "PD8", "PD9";
+		allwinner,function = "io_disabled";
+		allwinner,muxsel = <7>;
+		allwinner,drive = <3>;
+		allwinner,pull = <0>;
+	};
+
+	uart0_pins_a: uart0_pins@0 {  /* For EVB1 board */
+		pins = "PG17", "PG18";
+		function = "uart0";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	uart0_pins_b: uart0_pins@1 {  /* For EVB1 board */
+		pins = "PG17", "PG18";
+		function = "gpio_in";
+	};
+
+	uart1_pins_a: uart1_pins@0 {  /* For EVB1 board */
+		// pins = "PG6", "PG7", "PG8", "PG9";
+		pins = "PB8", "PB9", "PB10", "PB11";
+		function = "uart1";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	uart1_pins_b: uart1_pins {  /* For EVB1 board */
+		// pins = "PG6", "PG7", "PG8", "PG9";
+		pins = "PB8", "PB9", "PB10", "PB11";
+		function = "gpio_in";
+	};
+
+	uart2_pins_a: uart2_pins@0 {  /* For EVB1 board */
+		// pins = "PE2", "PE3";
+		pins = "PB0", "PB1";
+		function = "uart2";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	uart2_pins_b: uart2_pins@1 {  /* For EVB1 board */
+		// pins = "PE2", "PE3";
+		pins = "PB0", "PB1";
+		function = "gpio_in";
+	};
+
+	uart3_pins_a: uart3_pins@0 {  /* For t113_evb */
+		// pins = "PG8", "PG9";
+		pins = "PD10", "PD11";
+		// pins = "PB6", "PB7";
+		function = "uart3";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	uart3_pins_b: uart3_pins@1 {  /* For t113_evb */
+		// pins = "PG8", "PG9";
+		pins = "PD10", "PD11";
+		// pins = "PB6", "PB7";
+		function = "gpio_in";
+	};
+
+	uart4_pins_a: uart4_pins@0 {
+		pins = "PB2", "PB3";
+		function = "uart4";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	uart4_pins_b: uart4_pins@1 {
+		pins = "PB2", "PB3";
+		function = "gpio_in";
+	};
+
+	uart5_pins_a: uart5_pins@0 {
+		pins = "PB4", "PB5";
+		function = "uart5";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	uart5_pins_b: uart5_pins@1 {
+		pins = "PB4", "PB5";
+		function = "gpio_in";
+	};
+
+	twi0_pins_a: twi0@0 {
+		// pins = "PB2", "PB3";
+		pins = "PB10", "PB11";
+		function = "twi0";
+		drive-strength = <10>;
+	};
+
+	twi0_pins_b: twi0@1 {
+		// pins = "PB2", "PB3";
+		pins = "PB10", "PB11";
+		function = "gpio_in";
+	};
+
+	twi1_pins_a: twi1@0 {
+		pins = "PE14", "PE15";
+		/* pins = "PE0", "PE1"; */
+		function = "twi1";
+		drive-strength = <10>;
+	};
+
+	twi1_pins_b: twi1@1 {
+		pins = "PE14", "PE15";
+		/* pins = "PE0", "PE1"; */
+		function = "gpio_in";
+	};
+
+	twi2_pins_a: twi2@0 {
+		/* pins = "PE12", "PE13"; */
+		pins = "PD20", "PD21";
+		function = "twi2";
+		drive-strength = <10>;
+	};
+
+	twi2_pins_b: twi2@1 {
+		/* pins = "PE12", "PE13"; */
+		pins = "PD20", "PD21";
+		function = "gpio_in";
+	};
+
+	twi3_pins_a: twi3@0 {
+		// pins = "PE16", "PE17";
+		// pins = "PG10", "PG11";
+		pins = "PB6", "PB7";
+		function = "twi3";
+		drive-strength = <10>;
+	};
+
+	twi3_pins_b: twi3@1 {
+		// pins = "PE16", "PE17";
+		// pins = "PG10", "PG11";
+		pins = "PB6", "PB7";
+		function = "gpio_in";
+	};
+
+	s_cir0_pins_a: s_cir0@0 {
+		pins = "PD15";
+		function = "ir";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	s_cir0_pins_b: s_cir0@1 {
+		pins = "PD15";
+		function = "gpio_in";
+	};
+
+	ir1_pins_a: ir1@0 {
+		pins = "PB0";
+		function = "ir";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	ir1_pins_b: ir1@1 {
+		pins = "PB0";
+		function = "gpio_in";
+	};
+
+	dmic_pins_a: dmic@0 {
+		/* DMIC_PIN: CLK, DATA0, DATA1, DATA2, DATA3*/
+		pins = "PB12", "PB11", "PB10", "PE14", "PB8";
+		function = "dmic";
+		drive-strength = <20>;
+		bias-disable;
+	};
+
+	dmic_pins_b: dmic@1 {
+		pins = "PB12", "PB11", "PB10", "PE14", "PB8";
+		allwinner,function = "io_disabled";
+		drive-strength = <20>;
+		bias-disable;
+	};
+
+	daudio0_pins_a: daudio0@0 {
+		pins = "PB29", "PB23", "PB24",
+		       "PB25", "PB26", "PB27", "PB28",
+		       "PB22";
+		function = "i2s0";
+		drive-strength = <20>;
+		bias-disable;
+	};
+
+	daudio0_pins_b: daudio0_sleep@0 {
+		pins = "PB29", "PB23", "PB24",
+		       "PB25", "PB26", "PB27", "PB28",
+		       "PB22";
+		function = "io_disabled";
+		drive-strength = <20>;
+		bias-disable;
+	};
+
+	daudio1_pins_a: daudio1@0 {
+		/* MCLK, LRCK, BCLK */
+		pins = "PG12", "PG13";
+		function = "i2s1";
+		drive-strength = <20>;
+		bias-disable;
+	};
+
+	daudio1_pins_b: daudio1@1 {
+		/* DIN0 */
+		pins = "PG14";
+		function = "i2s1_din";
+		drive-strength = <20>;
+		bias-disable;
+	};
+
+	daudio1_pins_c: daudio1@2 {
+		/* DOUT0 */
+		pins = "PG15";
+		function = "i2s1_dout";
+		drive-strength = <20>;
+		bias-disable;
+	};
+
+	daudio1_pins_d: daudio1_sleep@0 {
+		pins = "PG12", "PG13", "PG14", "PG15";
+		function = "io_disabled";
+		drive-strength = <20>;
+		bias-disable;
+	};
+
+	daudio2_pins_a: daudio2@0 {
+		/* I2S_PIN: MCLK, BCLK, LRCK */
+		pins = "PB7", "PB6", "PB5";
+		function = "i2s2";
+		drive-strength = <20>;
+		bias-disable;
+	};
+
+	daudio2_pins_b: daudio2@1 {
+		/* I2S_PIN: DIN0 */
+		pins = "PB3";
+		function = "i2s2_din";
+		drive-strength = <20>;
+		bias-disable;
+	};
+
+	daudio2_pins_c: daudio2@2 {
+		/* I2S_PIN: DOUT0 */
+		pins = "PB4";
+		function = "i2s2_dout";
+		drive-strength = <20>;
+		bias-disable;
+	};
+
+	daudio2_pins_d: daudio2_sleep@0 {
+		pins = "PB7", "PB6", "PB5", "PB4", "PB3";
+		function = "io_disabled";
+		drive-strength = <20>;
+		bias-disable;
+	};
+
+	spdif_pins_a: spdif@0 {
+		/* SPDIF_PIN: SPDIF_OUT */
+		pins = "PG18";
+		function = "spdif";
+		drive-strength = <20>;
+		bias-disable;
+	};
+
+	spdif_pins_b: spdif_sleep@0 {
+		pins = "PG18";
+		function = "io_disabled";
+		drive-strength = <20>;
+		bias-disable;
+	};
+
+	gmac0_pins_a: gmac@0 {
+		pins = "PG0", "PG1", "PG2", "PG3", "PG4",
+				"PG5", "PG6", "PG7", "PG8", "PG9",
+				"PG10", "PG11", "PG12", "PG13", "PG14", "PG15";
+		function = "gmac0";
+		drive-strength = <30>;
+		bias-pull-up;
+	};
+
+	gmac0_pins_b: gmac@1 {
+		allwinner,pins = "PG0", "PG1", "PG2", "PG3", "PG4",
+				"PG5", "PG6", "PG7", "PG8", "PG9",
+				"PG10", "PG12", "PG13", "PG14", "PG15";
+		function = "gpio_in";
+		drive-strength = <10>;
+	};
+
+	spi0_pins_a: spi0@0 {
+		pins = "PC2", "PC4", "PC5","PC7", "PC6"; /*clk mosi miso hold wp*/
+		function = "spi0";
+		drive-strength = <10>;
+		bias-pull-up;   /* NAND Quad-SPI mode should be pulled up hold & wp */
+	};
+
+	spi0_pins_b: spi0@1 {
+		pins = "PC3";
+		function = "spi0";
+		drive-strength = <10>;
+		bias-pull-up;   /* only CS should be pulled up */
+	};
+
+	spi0_pins_c: spi0@2 {
+		pins = "PC2", "PC3", "PC4", "PC5","PC6", "PC7";
+		function = "gpio_in";
+		drive-strength = <10>;
+	};
+
+	spi1_pins_a: spi1@0 {
+		pins = "PB11", "PB10", "PB9","PB8", "PB0"; /*clk mosi miso hold wp*/
+		function = "spi1";
+		drive-strength = <10>;
+	};
+
+	spi1_pins_b: spi1@1 {
+		pins = "PB12";
+		function = "spi1";
+		drive-strength = <10>;
+		bias-pull-up;   // only CS should be pulled up
+	};
+
+	spi1_pins_c: spi1@2 {
+		allwinner,pins = "PB0", "PB8", "PB9", "PB10","PB11", "PB12";
+		allwinner,function = "gpio_in";
+		allwinner,muxsel = <0>;
+		drive-strength = <10>;
+	};
+
+	pwm0_pin_a: pwm0@0 {
+		// pins = "PB5";
+		pins = "PB12";
+		function = "pwm0";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	pwm0_pin_b: pwm0@1 {
+		// pins = "PB5";
+		pins = "PB12";
+		function = "gpio_in";
+		bias-pull-down;
+	};
+
+	pwm1_pin_a: pwm1@0 {
+		pins = "PB6";
+		function = "pwm1";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	pwm1_pin_b: pwm1@1 {
+		pins = "PB6";
+		function = "gpio_in";
+		bias-pull-down;
+	};
+
+	pwm2_pin_a: pwm2@0 {
+		pins = "PB11";
+		function = "pwm2";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	pwm2_pin_b: pwm2@1 {
+		pins = "PB11";
+		function = "gpio_in";
+		bias-pull-down;
+	};
+
+	pwm3_pin_a: pwm3@0 {
+		// pins = "PB0";
+		pins = "PD19";
+		function = "pwm3";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	pwm3_pin_b: pwm3@1 {
+		// pins = "PB0";
+		pins = "PD19";
+		function = "gpio_in";
+		bias-pull-down;
+	};
+
+	pwm4_pin_a: pwm4@0 {
+		pins = "PB1";
+		function = "pwm4";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	pwm4_pin_b: pwm4@1 {
+		pins = "PB1";
+		function = "gpio_in";
+		bias-pull-down;
+	};
+
+	pwm5_pin_a: pwm5@0 {
+		pins = "PB8";
+		function = "pwm5";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	pwm5_pin_b: pwm5@1 {
+		pins = "PB8";
+		function = "gpio_in";
+		bias-pull-down;
+	};
+
+	pwm6_pin_a: pwm6@0 {
+		pins = "PB9";
+		function = "pwm6";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	pwm6_pin_b: pwm6@1 {
+		pins = "PB9";
+		function = "gpio_in";
+		bias-pull-down;
+	};
+
+	pwm7_pin_a: pwm7@0 {
+		pins = "PD22";
+		function = "pwm7";
+		drive-strength = <10>;
+		bias-pull-up;
+	};
+
+	pwm7_pin_b: pwm7@1 {
+		pins = "PD22";
+		function = "gpio_in";
+	};
+
+	ledc_pins_a: ledc@0 {
+		pins = "PF2";
+		function = "ledc";
+		drive-strength = <10>;
+	};
+
+	ledc_pins_b: ledc@1 {
+		pins = "PF2";
+		function = "gpio_in";
+	};
+
+	rgb24_pins_a: rgb24@0 {
+		allwinner,pins = "PB2", "PB3", "PD0", "PD1", "PD2", "PD3", "PD4", "PD5", \
+			"PB4", "PB5", "PD6", "PD7", "PD8", "PD9", "PD10", "PD11", \
+			"PB6", "PB7", "PD12", "PD13", "PD14", "PD15", "PD16", "PD17", \
+			"PD18", "PD19", "PD20", "PD21";
+		allwinner,pname = "lcdd0", "lcdd1", "lcdd2", "lcdd3", "lcdd4", "lcdd5", "lcdd6", "lcdd7", \
+			"lcdd8", "lcdd9", "lcdd10", "lcdd11", "lcdd12", "lcdd13", "lcdd14", "lcdd15", \
+			"lcdd16", "lcdd17", "lcdd18", "lcdd19", "lcdd20", "lcdd21", "lcdd22", "lcdd23", \
+			"lcdclk", "lcdde", "lcdhsync", "lcdvsync";
+		allwinner,function = "lcd0";
+		allwinner,muxsel = <2>;
+		allwinner,drive = <3>;
+		allwinner,pull = <0>;
+	};
+
+	rgb24_pins_b: rgb24@1 {
+		allwinner,pins = "PB2", "PB3", "PD0", "PD1", "PD2", "PD3", "PD4", "PD5", \
+			"PB4", "PB5", "PD6", "PD7", "PD8", "PD9", "PD10", "PD11", \
+			"PB6", "PB7", "PD12", "PD13", "PD14", "PD15", "PD16", "PD17", \
+			"PD18", "PD19", "PD20", "PD21";
+		allwinner,pname = "lcdd0", "lcdd1", "lcdd2", "lcdd3", "lcdd4", "lcdd5", "lcdd6", "lcdd7", \
+			"lcdd8", "lcdd9", "lcdd10", "lcdd11", "lcdd12", "lcdd13", "lcdd14", "lcdd15", \
+			"lcdd16", "lcdd17", "lcdd18", "lcdd19", "lcdd20", "lcdd21", "lcdd22", "lcdd23", \
+			"lcdclk", "lcdde", "lcdhsync", "lcdvsync";
+		allwinner,function = "io_disabled";
+		allwinner,muxsel = <7>;
+		allwinner,drive = <3>;
+		allwinner,pull = <0>;
+	};
+
+	dsi4lane_pins_a: dsi4lane@0 {
+        allwinner,pins = "PD0", "PD1", "PD2", "PD3", "PD4", "PD5", "PD6", "PD7", "PD8", "PD9";
+        allwinner,pname = "PD0", "PD1", "PD2", "PD3", "PD4", "PD5", "PD6", "PD7", "PD8", "PD9";
+        allwinner,function = "dsi4lane";
+        allwinner,muxsel = <4>;
+        allwinner,drive = <3>;
+        allwinner,pull = <0>;
+	};
+
+	dsi4lane_pins_b: dsi4lane@1 {
+        allwinner,pins = "PD0", "PD1", "PD2", "PD3", "PD4", "PD5", "PD6", "PD7", "PD8", "PD9";
+        allwinner,pname = "PD0", "PD1", "PD2", "PD3", "PD4", "PD5", "PD6", "PD7", "PD8", "PD9";
+        allwinner,function = "dsi4lane_suspend";
+        allwinner,muxsel = <7>;
+        allwinner,drive = <1>;
+        allwinner,pull = <0>;
+	};
+
+	csi0_pins_a: csi0@0 {
+		pins = "PE2", "PE0", "PE1", "PE4", "PE5",
+				"PE6", "PE7", "PE8", "PE9", "PE10", "PE11";
+		function = "ncsi0";
+		drive-strength = <10>;
+	};
+
+	csi0_pins_b: csi0@1 {
+		pins = "PE2", "PE0", "PE1", "PE4", "PE5",
+				"PE6", "PE7", "PE8", "PE9", "PE10", "PE11";
+		function = "io_disabled";
+		drive-strength = <10>;
+	};
+
+	can0_pins_a: can0@0 {
+		pins = "PB2", "PB3";
+		function = "can0";
+		drive-strength = <10>;
+	};
+
+	can0_pins_b: can0@1 {
+		pins = "PB2", "PB3";
+		function = "gpio_in";
+	};
+
+	can1_pins_a: can1@0 {
+		pins = "PB2", "PB3";
+		function = "can1";
+		drive-strength = <10>;
+	};
+
+	can1_pins_b: can1@1 {
+		pins = "PB4", "PB5";
+		function = "gpio_in";
+	};
+};

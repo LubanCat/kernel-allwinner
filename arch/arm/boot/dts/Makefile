@@ -1136,7 +1136,8 @@ dtb-$(CONFIG_MACH_SUNIV) += \
 dtb-$(CONFIG_ARCH_SUN8IW15P1) += \
 	board.dtb
 dtb-$(CONFIG_ARCH_SUN8IW20) += \
-	board.dtb
+	board.dtb \
+	sun8iw20-lubancat-a0.dtb
 dtb-$(CONFIG_ARCH_TANGO) += \
 	tango4-vantage-1172.dtb
 dtb-$(CONFIG_ARCH_TEGRA_2x_SOC) += \
@@ -1307,3 +1308,6 @@ dtb-$(CONFIG_ARCH_ASPEED) += \
 	aspeed-bmc-opp-zaius.dtb \
 	aspeed-bmc-portwell-neptune.dtb \
 	aspeed-bmc-quanta-q71l.dtb
+
+
+subdir-y       := $(dts-dirs) overlay
