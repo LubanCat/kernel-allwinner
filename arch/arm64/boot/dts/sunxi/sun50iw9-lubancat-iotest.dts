@@ -149,6 +149,15 @@
 	};
 };
 
+/* u-boot: AXP1530/313A DCDC work mode, 0 = auto PFM/PWM, 1 = forced PWM */
+&soc {
+	power_sply {
+		dcdc1_mode = <1>;
+		dcdc2_mode = <1>;
+		dcdc3_mode = <1>;
+	};
+};
+
 /* for disp */
 &soc {
 	card0_boot_para@2 {
@@ -308,6 +317,7 @@
 		regulators{
 			reg_dcdc1: dcdc1 {
 				regulator-name = "axp1530-dcdc1";
+				x-powers,dcdc-workmode = <1>;
 				regulator-min-microvolt = <500000>;
 				regulator-max-microvolt = <3400000>;
 				regulator-step-delay-us = <25>;
@@ -317,6 +327,7 @@
 
 			reg_dcdc2: dcdc2 {
 				regulator-name = "axp1530-dcdc2";
+				x-powers,dcdc-workmode = <1>;
 				regulator-min-microvolt = <500000>;
 				regulator-max-microvolt = <1540000>;
 				regulator-step-delay-us = <25>;
@@ -327,6 +338,7 @@
 
 			reg_dcdc3: dcdc3 {
 				regulator-name = "axp1530-dcdc3";
+				x-powers,dcdc-workmode = <1>;
 				regulator-min-microvolt = <500000>;
 				regulator-max-microvolt = <1840000>;
 				regulator-step-delay-us = <25>;
