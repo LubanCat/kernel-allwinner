@@ -1078,6 +1078,15 @@ static int axp20x_set_dcdc_workmode(struct regulator_dev *rdev, int id, u32 work
 		workmode <<= id - AXP22X_DCDC1;
 		break;
 
+	case AXP1530_ID:
+		if (id < AXP1530_DCDC1 || id > AXP1530_DCDC3)
+			return -EINVAL;
+
+		reg = AXP1530_DCDC_DVM_PWM;
+		mask = BIT(id - AXP1530_DCDC1);
+		workmode = !!workmode << (id - AXP1530_DCDC1);
+		break;
+
 	default:
 		/* should not happen */
 		WARN_ON(1);
